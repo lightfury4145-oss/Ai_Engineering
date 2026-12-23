@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock advisor</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--ink:#191919;--ink2:#666;--line:#e2e2df;--accent:#2370cd;--on-accent:#fff;
+--good:#0aac23;--good-ink:#006c10;--bad:#dc3c3d;--bad-ink:#b32425;--warn:#fbb315;--s1:#257de0;--s2:#f47230}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#333;--accent:#6aabf1;--on-accent:#111;
+--good-ink:#3fcf55;--bad-ink:#f28080;--s1:#338ced;--s2:#e76624}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,main{max-width:1200px;margin:auto;padding:0 16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding-top:16px}
+h1{font-size:20px;margin:0;flex:1}h2{font-size:17px;margin:20px 0 8px}h3{font-size:14px;margin:16px 0 6px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 14px;cursor:pointer;text-decoration:none}
+button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);margin:14px 0 16px}
+nav button{border:0;background:none;border-radius:0;white-space:nowrap;color:var(--ink2);border-bottom:2px solid transparent}
+nav button[aria-current=page]{color:var(--ink);border-color:var(--accent);font-weight:600}
+.muted{color:var(--ink2)}.small{font-size:13px}
+.note{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 14px}
+.note.warn{border-left:4px solid var(--warn)}.note.bad{border-left:4px solid var(--bad)}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}tr:last-child td{border-bottom:0}
+th{font-size:12px;color:var(--ink2);font-weight:500;white-space:nowrap}.r{text-align:right;white-space:nowrap}
+td button.link{border:0;background:none;padding:0;color:var(--accent);font-weight:600;text-align:left}
+.tag{font-size:12px;font-weight:600;white-space:nowrap}
+.up{color:var(--good-ink)}.down{color:var(--bad-ink)}
+progress{width:100%;accent-color:var(--accent)}
+input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:100%}
+form{max-width:520px;display:grid;gap:12px}.filters{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}.filters>*{width:auto;flex:0 1 220px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);width:min(1000px,96vw);max-height:92vh;padding:18px}
+dialog::backdrop{background:#0008}.top{display:flex;justify-content:space-between;gap:12px;align-items:start}
+.facts{display:flex;flex-wrap:wrap;gap:8px 28px;margin:12px 0}.facts b{display:block;font-size:18px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:4px 24px}
+.vote{display:grid;grid-template-columns:1fr 70px 62px;gap:8px;align-items:center;font-size:13px;padding:2px 0}
+.bar{height:8px;position:relative;background:var(--line);border-radius:4px}.bar i{position:absolute;top:0;bottom:0;border-radius:4px}
+svg{width:100%;min-width:640px;height:auto;display:block}svg text{fill:var(--ink2);font-size:11px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink2)}.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+</style></head><body>
+<header><h1>Stock advisor</h1><span id="who" class="muted small"></span>
+<a class="btn" id="login" href="/login" hidden>Log in to Kite</a><button id="scan" class="main">Scan the market</button></header>
+<main><nav id="nav"></nav>
+<div id="job" class="note" hidden role="status"></div><div id="err" class="note bad" hidden role="alert"></div>
+<section id="view"></section></main><dialog id="dlg"></dialog>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+// Text always goes in as text nodes, so names from outside can never become HTML.
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){
+ if(v==null||v===false)continue;if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?"":v)}
+ e.append(...kids.flat().filter(x=>x!=null&&x!==false));return e}
+const inr=(x,d=2)=>x==null?"–":"₹"+x.toLocaleString("en-IN",{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct=x=>x==null?"–":(x>0?"+":"")+x.toFixed(2)+"%";
+const cls=x=>x>0?"up":x<0?"down":"";
+const ICON={"STRONG BUY":"▲▲",BUY:"▲",HOLD:"■","BOOK PART PROFIT":"◆",WATCH:"◷",NEUTRAL:"–",AVOID:"▼",SELL:"▼","NO DATA":"?"};
+const tag=a=>h("span",{class:"tag "+(/BUY/.test(a)?"up":/AVOID|SELL/.test(a)?"down":"")},a?`${ICON[a]||""} ${a}`:"–");
+const TABS={suggestions:"Buy suggestions",stocks:"All stocks",holdings:"My holdings",track:"Track record",backtest:"Backtest",settings:"Settings"};
+let st={},res={},tab="suggestions",wasRunning=false;
+async function api(url,body){const r=await fetch(url,body?{method:"POST",headers:{"Content-Type":"application/json","X-Advisor":"1"},body:JSON.stringify(body)}:{});
+ const j=await r.json().catch(()=>({error:"The app did not answer properly"}));if(!r.ok)throw Error(j.error||"Request failed");return j}
+const fail=e=>{$("#err").textContent=e.message||e;$("#err").hidden=false};
+function table(cols,rows){return h("div",{class:"wrap"},h("table",{},h("thead",{},h("tr",{},cols.map(c=>h("th",{class:c[2]?"r":null,scope:"col"},c[0])))),
+ h("tbody",{},rows.map(r=>h("tr",{},cols.map(c=>h("td",{class:c[2]?"r":null},c[1](r)))))))) }
+const link=r=>[h("button",{class:"link",onclick:()=>openStock(r.symbol)},r.symbol),r.name?h("div",{class:"muted small"},r.name):null];
+const demo=()=>res.scan?.source==="demo"&&h("div",{class:"note warn"},"Demo data: these companies and prices are made up. Choose a real price source in Settings.");
+const VIEWS={
+ suggestions(){const s=res.scan;if(!s)return h("div",{class:"note"},"No scan yet. Press “Scan the market”. The first scan downloads five years of prices and can take a while; later ones are quicker.");
+  const buys=s.rows.filter(r=>/BUY/.test(r.action));
+  return[demo(),h("p",{class:"muted"},`${buys.length} buy suggestions from ${s.rows.length} stocks analysed. Prices as of ${s.session} close. Scanned ${s.at}.`),
+  !s.regime_ok&&h("div",{class:"note warn"},"Nifty is below its 200-day average. Buying works less often in falling markets, so the bar for a BUY has been raised."),
+  !(res.backtest?.source===s.source&&res.backtest.excess_ci?.[0]>0)&&h("div",{class:"note warn"},"These rules have not been shown to beat simply holding the market. ",h("button",{class:"link btn small",onclick:()=>go("backtest")},"See the backtest")," before risking money."),
+  buys.length?table([["Stock",link],["Advice",r=>[tag(r.action),h("div",{class:"small muted"},r.plan.setup)]],["Last price",r=>inr(r.close),1],["Buy at or below",r=>h("b",{},inr(r.plan.entry)),1],
+   ["Sell at (target)",r=>[h("b",{},inr(r.plan.target)),h("div",{class:"small up"},pct(100*(r.plan.target/r.plan.entry-1)))],1],["Exit if it falls to",r=>[h("b",{},inr(r.plan.stop)),h("div",{class:"small down"},pct(100*(r.plan.stop/r.plan.entry-1)))],1],
+   ["Reward : risk",r=>r.plan.rr.toFixed(1),1],["Chart score",r=>r.tech?.toFixed(0),1],["Fundamentals",r=>r.fund==null?"no data":r.fund.toFixed(0),1]],buys)
+  :h("div",{class:"note"},"Nothing passes every check today. Staying in cash is a valid result."),
+  h("p",{class:"muted small"},"Place it as a limit order and cancel it if it has not filled within 5 trading days. If neither price is hit in 60 trading days, sell. Scores run 0 to 100, where 50 is neutral; they are not probabilities.")]},
+ stocks(){const s=res.scan;if(!s)return VIEWS.suggestions();const box=h("div");let q="",a="";
+  const draw=()=>{const m=s.rows.filter(r=>(!a||r.action===a)&&(r.symbol+" "+r.name).toLowerCase().includes(q));
+   box.replaceChildren(h("p",{class:"muted small"},`${m.length} stocks${m.length>200?", first 200 shown":""}`),table([["Stock",link],["Advice",r=>tag(r.action)],["Why",r=>h("span",{class:"small"},r.reason)],["Price",r=>inr(r.close),1],["Day",r=>h("span",{class:cls(r.change)},pct(r.change)),1],["Chart",r=>r.tech==null?"–":r.tech.toFixed(0),1],["Fundamentals",r=>r.fund==null?"–":r.fund.toFixed(0),1],["RSI",r=>r.rsi==null?"–":r.rsi.toFixed(0),1]],m.slice(0,200)))};
+  draw();return[demo(),h("div",{class:"filters"},h("input",{type:"search",placeholder:"Find a stock","aria-label":"Find a stock",oninput:e=>{q=e.target.value.toLowerCase();draw()}}),
+   h("select",{"aria-label":"Filter by advice",onchange:e=>{a=e.target.value;draw()}},h("option",{value:""},"All advice"),["STRONG BUY","BUY","WATCH","NEUTRAL","AVOID"].map(x=>h("option",{},x)))),box]},
+ async holdings(){if(!st.logged_in)return h("div",{class:"note"},"Log in to Kite to see your holdings with sell, hold and stop-loss advice. ",st.has_key?null:"First add your Kite API key in Settings.");
+  const x=await api("/api/holdings");if(!x.length)return h("div",{class:"note"},"No shares in your demat account.");const v=x.reduce((t,r)=>t+r.value,0),p=x.reduce((t,r)=>t+r.pnl,0);
+  return[res.scan?.source==="demo"&&h("div",{class:"note warn"},"The last scan used demo data, so there is no advice here yet. Scan with a real price source."),
+  h("div",{class:"facts"},h("div",{},"Value",h("b",{},inr(v,0))),h("div",{},"Profit / loss",h("b",{class:cls(p)},inr(p,0)))),
+  table([["Stock",r=>res.scan?.rows.some(s=>s.symbol===r.symbol)?link(r):r.symbol],["Advice",r=>[tag(r.action),h("div",{class:"small muted"},r.reason)]],["Qty",r=>r.qty,1],["Average",r=>inr(r.avg),1],["Now",r=>inr(r.ltp),1],["Profit / loss",r=>h("span",{class:cls(r.pnl)},inr(r.pnl,0)," (",pct(r.pnl_pct),")"),1],["Sell if it closes below",r=>inr(r.stop),1],["Next target",r=>inr(r.target),1]],x)]},
+ track(){const t=res.track||[];if(!t.length)return h("div",{class:"note"},"Every buy suggestion is saved here and followed automatically, so you can judge the advice before trusting it with money.");
+  const d=t.filter(r=>r.exited),avg=d.length?d.reduce((s,r)=>s+r.ret,0)/d.length:null;
+  return[demo(),h("div",{class:"facts"},h("div",{},"Finished",h("b",{},d.length)),h("div",{},"Made money",h("b",{},d.length?Math.round(100*d.filter(r=>r.ret>0).length/d.length)+"%":"–")),h("div",{},"Average result after costs",h("b",{class:cls(avg)},pct(avg)))),
+  table([["Suggested",r=>r.date],["Stock",link],["Buy at",r=>inr(r.entry),1],["Target",r=>inr(r.target),1],["Stop",r=>inr(r.stop),1],["Status",r=>r.status],["Result",r=>h("span",{class:cls(r.ret)},pct(r.ret)),1]],t)]},
+ backtest(){const b=res.backtest,run=h("button",{onclick:()=>api("/api/backtest",{}).then(poll).catch(fail)},"Run the backtest"),
+  intro=h("p",{},"Replays the same chart rules over the downloaded history and compares each trade with holding the average stock for the same days. ",run);
+  if(!b)return intro;if(!b.overall)return[intro,h("div",{class:"note warn"},b.verdict)];const o=b.overall,good=b.excess_ci?.[0]>0;
+  const cols=n=>[[n,r=>r.name],["Trades",r=>r.trades,1],["Made money",r=>r.win_rate+"%",1],["Average result",r=>h("span",{class:cls(r.avg)},pct(r.avg)),1],["Versus average stock",r=>h("span",{class:cls(r.excess)},pct(r.excess)),1],["Profit factor",r=>r.profit_factor??"–",1]];
+  return[intro,b.source==="demo"&&h("div",{class:"note warn"},"This backtest ran on made-up demo data and says nothing about real stocks."),h("div",{class:"note "+(good?"":"warn")},h("b",{},b.verdict)),
+  h("p",{class:"muted"},`${b.trades} trades in ${b.stocks} stocks, ${b.first} to ${b.last}. Each trade is charged ₹0.40 per ₹100 for taxes, charges and slippage. Run ${b.at}.`),
+  h("div",{class:"facts"},h("div",{},"Made money",h("b",{},o.win_rate+"%")),h("div",{},"Average per trade",h("b",{class:cls(o.avg)},pct(o.avg))),h("div",{},"Versus average stock",h("b",{class:cls(o.excess)},pct(o.excess)),b.excess_ci&&h("span",{class:"small muted"},`95% range ${pct(b.excess_ci[0])} to ${pct(b.excess_ci[1])}`)),h("div",{},"Average holding",h("b",{},o.bars+" days"))),
+  h("h2",{},"By type of setup"),table(cols("Setup"),b.by_setup),h("h2",{},"By chart score"),table(cols("Score"),b.by_score),h("h2",{},"By year"),table(cols("Year"),b.by_year),
+  h("p",{class:"muted small"},"Fundamentals are not part of this test because free sources only give today’s figures. Companies that were delisted are missing too, which makes the results look better than they were.")]},
+ settings(){const f=h("form",{onsubmit:async e=>{e.preventDefault();try{await api("/api/settings",Object.fromEntries(new FormData(f)));await refresh()}catch(x){fail(x)}}},
+  h("label",{},"Price source",h("select",{name:"source"},[["yahoo","Yahoo Finance (free)"],["kite","Kite Connect (needs the paid plan)"],["demo","Demo (made-up data)"]].map(([v,t])=>h("option",{value:v,selected:st.source===v},t)))),
+  h("label",{},"Kite API key",h("input",{name:"api_key",value:st.api_key,autocomplete:"off"})),
+  h("label",{},"Kite API secret",h("input",{name:"api_secret",type:"password",autocomplete:"new-password",placeholder:st.has_key?"Saved. Leave blank to keep it":""})),
+  h("div",{},h("button",{class:"main"},"Save")," ",st.logged_in&&h("button",{type:"button",onclick:()=>api("/api/logout",{}).then(refresh).catch(fail)},"Log out of Kite")));
+  return[h("p",{},"Create an app at developers.kite.trade with this redirect URL: ",h("code",{},location.origin.replace("localhost","127.0.0.1")+"/callback")),f,
+  h("p",{class:"muted small"},"Your key, secret and daily login are kept only in the data folder on this computer. The app reads your holdings; it contains no code that can place, change or cancel an order.")]}
+};
+async function render(){const mine=tab;$("#nav").replaceChildren(...Object.entries(TABS).map(([k,v])=>h("button",{"aria-current":k===tab?"page":null,onclick:()=>go(k)},v)));
+ try{const v=await VIEWS[tab]();if(mine===tab)$("#view").replaceChildren(...[v].flat().filter(Boolean))}catch(e){if(mine===tab)$("#view").replaceChildren();fail(e)}}
+function go(t){tab=TABS[t]?t:"suggestions";$("#err").hidden=true;history.replaceState(0,"","#"+tab);render()}
+async function refresh(){st=await api("/api/status");res=await api("/api/results");head();render()}
+function head(){$("#who").textContent=st.logged_in?`Kite: ${st.user||"logged in"} (read-only)`:"";$("#login").hidden=st.logged_in||!st.has_key;
+ const j=st.job;$("#scan").disabled=j.running;$("#job").hidden=!j.running;
+ if(j.running)$("#job").replaceChildren(h("div",{},`${j.text}${j.total?` (${j.done} of ${j.total})`:""}`),h("progress",j.total?{value:j.done,max:j.total}:{}))}
+async function poll(){try{st=await api("/api/status");head();if(st.job.running){wasRunning=true;setTimeout(poll,1000)}else if(wasRunning){wasRunning=false;await refresh();if(st.job.error)fail(st.job.error)}}catch(e){fail(e);if(wasRunning)setTimeout(poll,3000)}}
+$("#scan").onclick=()=>{$("#err").hidden=true;api("/api/scan",{}).then(poll).catch(fail)};
+
+const NS="http://www.w3.org/2000/svg";function s(t,a,...k){const e=document.createElementNS(NS,t);for(const[x,v]of Object.entries(a))e.setAttribute(x,v);e.append(...k);return e}
+function chart(d){const W=960,H=340,R=150,B=22,V=48,c=d.candles,n=c.length,p=d.row.plan,L=[];
+ if(p&&/BUY/.test(d.row.action))L.push(["Target",p.target,"var(--good)"],["Buy",p.entry,"var(--ink)"],["Stop",p.stop,"var(--bad)"]);
+ else{if(d.resistances[0])L.push(["Resistance",d.resistances[0].price,"var(--ink2)"]);if(d.supports[0])L.push(["Support",d.supports[0].price,"var(--ink2)"])}
+ const ys=[...c.map(x=>x[2]),...c.map(x=>x[3]),...L.map(l=>l[1])],lo=Math.min(...ys),hi=Math.max(...ys),X=i=>4+(i+.5)*(W-R-4)/n,Y=v=>8+(hi-v)/(hi-lo||1)*(H-B-V-16),vm=Math.max(...c.map(x=>x[5]))||1,w=Math.max(1.5,(W-R)/n-2);
+ const g=s("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":`${d.row.symbol} daily candles for the last ${n} sessions`});
+ for(let k=0;k<=3;k++){const v=lo+(hi-lo)*k/3;g.append(s("line",{x1:0,x2:W-R,y1:Y(v),y2:Y(v),stroke:"var(--line)"}),s("text",{x:4,y:k===3?Y(v)+12:Y(v)-3},v.toFixed(0)))}
+ c.forEach((x,i)=>{const up=x[4]>=x[1],col=up?"var(--good)":"var(--bad)",a=Y(Math.max(x[1],x[4])),b=Y(Math.min(x[1],x[4]));
+  g.append(s("line",{x1:X(i),x2:X(i),y1:Y(x[2]),y2:Y(x[3]),stroke:col}),s("rect",{x:X(i)-w/2,y:a,width:w,height:Math.max(1,b-a),fill:up?"var(--card)":col,stroke:col}),s("rect",{x:X(i)-w/2,y:H-B-V*x[5]/vm,width:w,height:V*x[5]/vm,fill:"var(--ink2)",opacity:.35}));
+  if(i%30===15)g.append(s("text",{x:X(i),y:H-6,"text-anchor":"middle"},x[0]))});
+ const path=(a,col)=>{let q="",pen=0;a.forEach((v,i)=>{if(v==null||v<lo||v>hi){pen=0;return}q+=(pen?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1);pen=1});g.append(s("path",{d:q,fill:"none",stroke:col,"stroke-width":2}))};
+ path(d.sma50,"var(--s1)");path(d.sma200,"var(--s2)");
+ let last=-99;L.sort((a,b)=>b[1]-a[1]).forEach(([t,v,col])=>{const y=Math.max(Y(v)+4,last+14);last=y;g.append(s("line",{x1:0,x2:W-R,y1:Y(v),y2:Y(v),stroke:col,"stroke-dasharray":"6 4","stroke-width":1.5}),s("text",{x:W-R+6,y},`${t} ${inr(v)}`))});
+ const cross=s("line",{y1:0,y2:H-B,stroke:"var(--ink2)",visibility:"hidden"}),read=h("div",{class:"small muted"},"Move over the chart for daily prices.");g.append(cross);
+ g.addEventListener("pointermove",e=>{const b=g.getBoundingClientRect(),i=Math.min(n-1,Math.max(0,Math.floor(((e.clientX-b.left)*W/b.width-4)/((W-R-4)/n)))),x=c[i];cross.setAttribute("x1",X(i));cross.setAttribute("x2",X(i));cross.setAttribute("visibility","visible");read.textContent=`${x[0]}  Open ${inr(x[1])}  High ${inr(x[2])}  Low ${inr(x[3])}  Close ${inr(x[4])}  Volume ${x[5].toLocaleString("en-IN")}`});
+ return[h("div",{class:"legend"},h("span",{},"Hollow candle: up day. Filled: down day"),...[["50-day average","var(--s1)"],["200-day average","var(--s2)"]].map(([t,col])=>h("span",{},h("i",{style:`border-color:${col}`}),t))),h("div",{style:"overflow-x:auto"},g),read]}
+function vote(name,v){const f=v==null?0:Math.abs(v)*50;return h("div",{class:"vote"},h("span",{},name),h("span",{class:"bar"},h("i",{style:`width:${f}%;left:${v<0?50-f:50}%;background:var(--${v<0?"bad":"good"})`})),h("span",{class:"small muted"},v==null?"no data":v>.15?"bullish":v<-.15?"bearish":"neutral"))}
+async function openStock(sym){try{const d=await api("/api/stock/"+encodeURIComponent(sym)),r=d.row,p=r.plan,f=d.fundamentals,buy=/BUY/.test(r.action);
+ $("#dlg").replaceChildren(h("div",{class:"top"},h("div",{},h("h2",{style:"margin:0"},r.symbol," ",tag(r.action)),h("div",{class:"muted"},r.name,r.sector?" · "+r.sector:"")),h("button",{onclick:()=>$("#dlg").close()},"Close")),
+ h("p",{},r.reason+"."),h("div",{class:"facts"},...[["Last close",inr(r.close)],...(buy?[["Buy at or below",inr(p.entry)],["Sell at",inr(p.target)],["Stretch target",inr(p.target2)],["Exit if it falls to",inr(p.stop)]]:[]),["Chart score",r.tech?.toFixed(0)??"–"],["Fundamentals",r.fund?.toFixed(0)??"no data"]].map(([a,b])=>h("div",{class:"small muted"},a,h("b",{style:"color:var(--ink)"},b)))),
+ buy&&h("p",{class:"muted small"},p.note+"."),...chart(d),r.patterns.length?h("p",{},"Recent patterns: "+r.patterns.join(", ")):"",
+ h("div",{class:"cols"},...Object.keys(d.groups).map(g=>h("div",{},h("h3",{},g),d.votes.filter(v=>v.group===g).map(v=>vote(v.method,v.vote)))),
+ h("div",{},h("h3",{},"Support and resistance"),[...d.resistances.slice(0,4).reverse().map(x=>["Resistance",x]),...d.supports.slice(0,4).map(x=>["Support",x])].map(([t,x])=>h("div",{class:"small"},`${t} ${inr(x.price)} `,h("span",{class:"muted"},x.kind+(x.kind==="Swing level"?`, touched ${x.touches}×`:""))))),
+ h("div",{},h("h3",{},"Fundamentals"),f?f.items.map(i=>h("div",{class:"small"},`${i.name}: ${i.value} `,h("span",{class:"muted"},i.score>=67?"good":i.score>=34?"fair":"poor"))):h("div",{class:"small muted"},"Not available. Only the strongest charts and your holdings are looked up."))));$("#dlg").showModal()}catch(e){fail(e)}}
+tab=TABS[location.hash.slice(1)]?location.hash.slice(1):"suggestions";
+refresh().then(poll).catch(fail);
+</script></body></html>
