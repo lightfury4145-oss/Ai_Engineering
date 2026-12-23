@@ -2,36 +2,51 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 import secrets
-import threading
-import webbrowser
+import sys
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, redirect, render_template, request
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, stream_with_context
 
+from advisor import ai as ai_mod
+from advisor.ai import SUGGESTED, AIError, LocalAI
 from advisor.data import SOURCES
 from advisor.engine import Engine
 from advisor.kite import KiteError, ReadOnlyKite
 from advisor.store import Store
 
-PORT = 5000
-ROOT = Path(__file__).parent
+PORT = 8765
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 
 
-def create_app(folder=ROOT / "data", kite=None):
-    app = Flask(__name__)
+def data_folder():
+    """Next to the code when run from source; the user's own app folder when installed."""
+    if not getattr(sys, "frozen", False):
+        return ROOT / "data"
+    if sys.platform == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "StockAdvisor"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/StockAdvisor"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "stock-advisor"
+
+
+def create_app(folder=None, kite=None, ai=None):
+    app = Flask(__name__, root_path=str(ROOT))
     app.json.sort_keys = False
-    store = Store(folder)
+    store, ai = Store(folder or data_folder()), ai or LocalAI()
     session, conf = store.read_private("session"), store.read_private("config")
     kite = kite or ReadOnlyKite(conf.get("api_key", ""), session.get("access_token", ""))
-    engine = Engine(store, kite)
-    app.engine = engine
     pending = {"state": None}
 
     def config():
-        return {"source": "yahoo", **store.read_private("config")}
+        return {"source": "yahoo", "model": SUGGESTED, **store.read_private("config")}
+
+    engine = Engine(store, kite, lambda: config()["source"])
+    watch = engine.watch
+    app.engine = engine
 
     @app.before_request
     def local_only():
@@ -43,8 +58,8 @@ def create_app(folder=ROOT / "data", kite=None):
 
     @app.after_request
     def headers(r):
-        r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                                                "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        r.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                                "form-action 'self' https://kite.zerodha.com; frame-ancestors 'none'")
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["Cache-Control"] = "no-store"
         return r
@@ -68,7 +83,8 @@ def create_app(folder=ROOT / "data", kite=None):
         c = config()
         return jsonify(job=engine.job, source=c["source"], has_key=bool(c.get("api_key") and c.get("api_secret")),
                        api_key=c.get("api_key", ""), logged_in=bool(kite.access_token),
-                       user=store.read_private("session").get("user_name", ""))
+                       user=store.read_private("session").get("user_name", ""), model=c["model"],
+                       events=watch.events(), prices=watch.prices, checked=watch.checked, problem=watch.problem)
 
     @app.post("/api/settings")
     def settings():
@@ -80,6 +96,8 @@ def create_app(folder=ROOT / "data", kite=None):
             logout()
             c["api_secret"] = ""  # a secret belongs to one key
         c.update(source=b["source"], api_key=key)
+        if b.get("model"):
+            c["model"] = str(b["model"]).strip()[:80]
         if secret:
             c["api_secret"] = secret
         store.write_private("config", c)
@@ -95,12 +113,12 @@ def create_app(folder=ROOT / "data", kite=None):
 
     @app.get("/callback")
     def callback():
+        if not request.args.get("request_token"):
+            return redirect("/")  # back from Kite's own order page, or the login was cancelled
         want, pending["state"] = pending["state"], None
         if not want or not hmac.compare_digest(want, request.args.get("state", "")):
             return "This login link is not one this app started. Go back and press Log in again.", 400
         token = request.args.get("request_token")
-        if request.args.get("status") != "success" or not token:
-            return redirect("/#settings")
         data = kite.exchange_token(token, config()["api_secret"])
         store.write_private("session", dict(access_token=data["access_token"], user_name=data.get("user_name", "")))
         return redirect("/#holdings")
@@ -142,19 +160,93 @@ def create_app(folder=ROOT / "data", kite=None):
         d = engine.detail(symbol)
         return jsonify(d) if d else (jsonify(error="Not in the last scan"), 404)
 
+    # --- watchlist and alerts ---
+    @app.get("/api/watch")
+    def get_watch():
+        return jsonify(symbols=watch.symbols(), alerts=watch.alerts())
+
+    def known(symbol):
+        return any(r["symbol"] == symbol for r in (store.blob("scan") or {}).get("rows", []))
+
+    @app.post("/api/watch")
+    def set_watch():
+        b = request.get_json()
+        if b.get("on") and not known(b.get("symbol")):
+            return jsonify(error="That stock was not in the last scan"), 400
+        watch.set(b["symbol"], bool(b.get("on")))
+        return jsonify(ok=True)
+
+    @app.post("/api/alerts")
+    def set_alert():
+        b = request.get_json()
+        if b.get("remove"):
+            watch.remove(b["remove"])
+        elif not known(b.get("symbol")):
+            return jsonify(error="That stock was not in the last scan"), 400
+        else:
+            try:
+                watch.add(b["symbol"], b.get("kind"), b.get("price") or 0, b.get("note", ""))
+            except (ValueError, TypeError):
+                return jsonify(error="An alert needs a price above zero"), 400
+        return jsonify(ok=True)
+
+    @app.post("/api/check")
+    def check_now():
+        watch.check()
+        return jsonify(ok=True)
+
+    @app.post("/api/seen")
+    def seen():
+        watch.seen()
+        return jsonify(ok=True)
+
+    # --- local AI ---
+    @app.get("/api/ai")
+    def ai_status():
+        return jsonify(models=ai.models(), model=config()["model"], suggested=SUGGESTED)
+
+    @app.post("/api/ai/pull")
+    def ai_pull():
+        name = str(request.get_json().get("model", ""))
+        if not engine.start("model", ai.pull, name, engine.say(f"Downloading AI model {name}:")):
+            return jsonify(error="Something is already running"), 409
+        return jsonify(ok=True)
+
+    @app.post("/api/ai/ask")
+    def ai_ask():
+        b = request.get_json()
+        d = engine.detail(str(b.get("symbol", "")))
+        if not d:
+            return jsonify(error="Not in the last scan"), 404
+        bt = store.blob("backtest") or {}
+        text = ai_mod.facts(d, bt.get("verdict") if bt.get("source") == config()["source"] else "not run yet")
+        msgs = ai_mod.messages(text, b.get("question"), b.get("history") or [])
+        given = text + " " + str(b.get("question") or "")
+
+        def lines():
+            answer = ""
+            try:
+                for part in ai.stream(config()["model"], msgs):
+                    answer += part
+                    yield json.dumps(dict(t=part)) + "\n"
+                yield json.dumps(dict(done=True, unsupported=ai_mod.unsupported_numbers(answer, given))) + "\n"
+            except AIError as e:
+                yield json.dumps(dict(error=str(e))) + "\n"
+        return Response(stream_with_context(lines()), mimetype="application/x-ndjson")
+
     @app.get("/api/holdings")
     def holdings():
         if not kite.access_token:
             return jsonify(error="Log in to Kite to see your holdings."), 401
         scan_ = store.blob("scan") or {}
         # Never pair real holdings with made-up demo analysis.
-        known = {} if scan_.get("source") == "demo" else {r["symbol"]: r for r in scan_.get("rows", [])}
+        analysed = {} if scan_.get("source") == "demo" else {r["symbol"]: r for r in scan_.get("rows", [])}
         out = []
         for h in kite.holdings():
             qty = h.get("quantity", 0) + h.get("t1_quantity", 0)
             if not qty:
                 continue
-            avg, ltp, r = h["average_price"], h["last_price"], known.get(h["tradingsymbol"])
+            avg, ltp, r = h["average_price"], h["last_price"], analysed.get(h["tradingsymbol"])
             a = r and r["holding"]
             out.append(dict(symbol=h["tradingsymbol"], qty=qty, avg=avg, ltp=ltp, value=round(qty * ltp, 2),
                             pnl=round(qty * (ltp - avg), 2), pnl_pct=round(100 * (ltp / avg - 1), 2) if avg else None,
@@ -166,11 +258,3 @@ def create_app(folder=ROOT / "data", kite=None):
         return jsonify(sorted(out, key=lambda x: -x["value"]))
 
     return app
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.WARNING)
-    if not os.environ.get("NO_BROWSER"):
-        threading.Timer(1.2, webbrowser.open, [f"http://127.0.0.1:{PORT}"]).start()
-    print(f"Stock advisor running at http://127.0.0.1:{PORT}  (Ctrl+C to stop)")
-    create_app().run(host="127.0.0.1", port=PORT, threaded=True)

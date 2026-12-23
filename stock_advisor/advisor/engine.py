@@ -10,12 +10,13 @@ from datetime import datetime
 
 import numpy as np
 
-from . import backtest as bt
+from . import backtest as bt, research
 from .data import IST, NIFTY, SOURCES, last_session
 from .fundamentals import fetch_raw, score_fundamentals
 from .kite import KiteError
-from .methods import MIN_BARS, analyse, score
+from .methods import MIN_BARS, analyse, macd, score
 from .plan import BUY_SCORE, MIN_RR, build_plan, levels, simulate
+from .watch import Watch
 
 log = logging.getLogger(__name__)
 MIN_PRICE, MIN_TURNOVER = 20, 2e7   # skip penny stocks and anything trading under Rs 2 crore a day
@@ -74,8 +75,9 @@ def advise_holding(tech, d, info, plan):
 
 
 class Engine:
-    def __init__(self, store, kite):
+    def __init__(self, store, kite, source=lambda: "yahoo"):
         self.store, self.kite = store, kite
+        self.watch = Watch(store, kite, source)
         self.lock = threading.Lock()
         self.job = dict(running=False, kind="", text="", done=0, total=0, error="")
 
@@ -147,12 +149,23 @@ class Engine:
         raw = fetch_raw(sorted(wanted), self.store, self.say("Checking fundamentals:"), demo=source == "demo")
         for r in rows:
             f = score_fundamentals(raw[r["symbol"]], r["close"]) if r["symbol"] in raw else None
+            r["industry"] = raw.get(r["symbol"], {}).get("industry") or ""
+            r["mcap"] = num(raw.get(r["symbol"], {}).get("marketCap"), 0)
             r["fund"], r["sector"] = (f["score"], f["sector"]) if f else (None, "")
             r["action"], r["reason"] = advise(r["tech"], r.pop("_plan"), r["fund"], regime_ok, r["liquid"])
             r["overall"] = None if r["tech"] is None else num(
                 TECH_W * r["tech"] + FUND_W * r["fund"] if f else r["tech"] * TECH_W + 50 * FUND_W, 1)
         order = {"STRONG BUY": 0, "BUY": 1, "WATCH": 2, "NEUTRAL": 3, "AVOID": 4, "NO DATA": 5}
         rows.sort(key=lambda r: (order[r["action"]], -(r["overall"] or 0)))
+        previous = self.store.blob("scan") or {}
+        if previous.get("source") == source:
+            self.watch.advice_changes({r["symbol"]: r["action"] for r in previous["rows"]},
+                                      {r["symbol"]: r["action"] for r in rows}, held | set(self.watch.symbols()))
+        # Every recommendation comes with its company research ready.
+        buys = [r["symbol"] for r in rows if "BUY" in r["action"]]
+        for n, sym in enumerate(buys):
+            self.say("Researching")(n, len(buys), sym)
+            research.fetch(sym, self.store, source == "demo")
         self.store.set_blob("scan", dict(source=source, at=datetime.now(IST).strftime("%d %b %Y, %H:%M IST"),
                                          session=f"{newest:%Y-%m-%d}" if newest is not None else str(session),
                                          regime_ok=regime_ok, universe=len(universe), rows=rows))
@@ -180,17 +193,26 @@ class Engine:
             with self.store.db() as c:
                 r = c.execute("SELECT body FROM fundamentals WHERE symbol=?", (sym,)).fetchone()
             raw = json.loads(r[0]) if r else {}
-        t = d.tail(180)
-        series = lambda k: [num(x) for x in info[k].tail(180)]
-        return dict(row=row,
+        t = d.tail(1000)
+        profile = research.fetch(sym, self.store, scan["source"] == "demo")
+        forecast = self.store.blob("forecast") or {}
+        fresh = (forecast.get("source"), forecast.get("session")) == (scan["source"], scan["session"])
+        c = d.close
+        mid, sd = info["sma20"], c.rolling(20).std()
+        line, sig, hist = macd(c)
+        draw = {"sma20": mid, "sma50": info["sma50"], "sma200": info["sma200"], "bb_up": mid + 2 * sd, "bb_low": mid - 2 * sd,
+                "supertrend": info["supertrend"], "rsi": info["rsi"], "macd": line, "signal": sig, "hist": hist}
+        return dict(row=row, profile=profile, history=research.price_history(c),
+                    risks=research.risks(raw, profile, row, d, info), peers=research.peers(row, scan["rows"]),
+                    forecast=forecast["p"].get(sym) if fresh else None, watched=sym in self.watch.symbols(),
+                    indicators={k: [num(x) for x in s.reindex(t.index)] for k, s in draw.items()},
                     votes=[dict(group=g, method=m, vote=num(v)) for (g, m), v in last.items()],
                     groups={g: num(votes[g].iloc[-1].mean()) for g in votes.columns.levels[0]},
                     supports=[dict(x, price=num(x["price"])) for x in sup[:6]],
                     resistances=[dict(x, price=num(x["price"])) for x in res[:6]],
                     fundamentals=score_fundamentals(raw, row["close"]) if raw else None,
                     candles=[[f"{i:%Y-%m-%d}", *map(num, r)] for i, r in
-                             zip(t.index, t[["open", "high", "low", "close", "volume"]].to_numpy())],
-                    sma50=series("sma50"), sma200=series("sma200"))
+                             zip(t.index, t[["open", "high", "low", "close", "volume"]].to_numpy())])
 
     # --- how earlier suggestions did ---
     def track_record(self, source):
@@ -222,5 +244,6 @@ class Engine:
         syms = [s for s in self.store.fetched(source) if s != NIFTY]
         if not syms:
             raise RuntimeError("Run a scan first: the backtest uses the downloaded prices")
-        result = bt.run(self.store, source, syms, self.say("Backtesting"), MIN_PRICE, MIN_TURNOVER)
+        result, forecast = bt.run(self.store, source, syms, self.say("Testing on history:"), MIN_PRICE, MIN_TURNOVER)
+        self.store.set_blob("forecast", dict(source=source, session=(self.store.blob("scan") or {}).get("session"), p=forecast))
         self.store.set_blob("backtest", dict(result, source=source, at=datetime.now(IST).strftime("%d %b %Y, %H:%M IST")))

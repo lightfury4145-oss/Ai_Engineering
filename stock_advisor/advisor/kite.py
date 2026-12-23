@@ -19,7 +19,7 @@ import requests
 API, LOGIN = "https://api.kite.trade", "https://kite.zerodha.com/connect/login"
 READ_ONLY = re.compile(
     r"/(user/profile|portfolio/holdings|portfolio/positions|instruments/NSE"
-    r"|instruments/historical/\d+/day)")
+    r"|instruments/historical/\d+/day|quote/ltp)")
 
 
 class KiteError(Exception):
@@ -101,6 +101,13 @@ class ReadOnlyKite:
 
     def instruments(self):
         return list(csv.DictReader(io.StringIO(self._get("/instruments/NSE", raw=True))))
+
+    def ltp(self, symbols):
+        out = {}
+        for n in range(0, len(symbols), 500):
+            data = self._get("/quote/ltp", {"i": [f"NSE:{s}" for s in symbols[n:n + 500]]})
+            out |= {k.split(":", 1)[1]: float(v["last_price"]) for k, v in data.items()}
+        return out
 
     def daily(self, token, start, end):
         data = self._get(f"/instruments/historical/{int(token)}/day",

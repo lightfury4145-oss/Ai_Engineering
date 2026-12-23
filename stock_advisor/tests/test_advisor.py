@@ -1,4 +1,5 @@
 import inspect
+import json
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import advisor.kite as kite_mod
-from advisor import backtest as bt, methods as m, plan as pl
+from advisor import ai, backtest as bt, methods as m, model, plan as pl, research
 from advisor.data import IST, KiteSource, clean, equities, last_session, synthetic
 from advisor.engine import advise
 from advisor.fundamentals import score_fundamentals
@@ -123,10 +124,117 @@ def test_backtest_finds_no_edge_in_random_prices():
                                  volume=1e6 * np.exp(g.normal(0, .4, len(dates)))), index=dates)
     class Fake:
         def candles(self, src, sym): return walk(0 if sym == "NIFTY 50" else int(sym))
-    r = bt.run(Fake(), "x", [str(i) for i in range(1, 61)], lambda *a: None)
+    r, _ = bt.run(Fake(), "x", [str(i) for i in range(1, 61)], lambda *a: None)
     lo, hi = r["excess_ci"]
     assert lo - .15 < -100 * pl.COST < hi + .15
     assert "Beat" not in r["verdict"]
+
+
+def test_prediction_model_claims_no_skill_on_noise():
+    g = np.random.default_rng(5)
+    cal = pd.bdate_range("2021-01-01", periods=1200)
+    t = np.repeat(np.arange(0, 1200, 5), 60)
+    rows = pd.DataFrame({f"f{i}": g.normal(size=len(t)) for i in range(8)})
+    rows = rows.assign(score=g.normal(size=len(t)), fwd=g.normal(0, .08, len(t)), t=t, symbol=np.tile(np.arange(60), 240))
+    r, _, _ = model.evaluate(rows, cal)
+    assert not r["skilled"] and abs(r["accuracy"] - 50) < 2 and len(r["folds"]) >= 5
+    # ... and it does find a real signal when one is planted.
+    rows["fwd"] += .02 * rows.f0
+    assert model.evaluate(rows, cal)[0]["skilled"]
+
+
+def test_model_training_never_overlaps_its_test_period(monkeypatch):
+    g, seen = np.random.default_rng(1), []
+    cal = pd.bdate_range("2021-01-01", periods=1000)
+    t = np.repeat(np.arange(0, 1000, 5), 40)
+    rows = pd.DataFrame(dict(f=t.astype(float), score=g.normal(size=len(t)), fwd=g.normal(size=len(t)), t=t, symbol="A"))
+    class Spy:
+        def fit(self, x, y): self.last = x.f.max(); return self
+        def predict_proba(self, x):
+            seen.append((self.last, x.f.min()))
+            return np.full((len(x), 2), .5) + g.normal(0, .01, (len(x), 2))
+    monkeypatch.setattr(model, "_new", Spy)
+    model.evaluate(rows, cal)
+    assert seen and all(last + model.HORIZON + 1 < first for last, first in seen)
+
+
+def test_portfolio_accounting():
+    days = pd.bdate_range("2024-01-01", periods=6)
+    px = pd.DataFrame(dict(A=[100, 100, 110, 120, 120, 120.], B=[50, 50, 40, 40, 40, 40.]), index=days)
+    t = pd.DataFrame([dict(symbol="A", buy=days[1], exit=days[3], fill=100., ret=.2, score=80.),
+                      dict(symbol="B", buy=days[1], exit=days[2], fill=50., ret=-.2, score=70.)])
+    eq, n = bt.portfolio(t, px, slots=2)
+    assert n == 2
+    np.testing.assert_allclose(eq, [1, 1 + .05 - .10, 1 + .10 - .10, 1, 1])
+    assert bt.portfolio(t, px, slots=1)[1] == 1
+    assert bt.curve_stats(pd.Series([1, 1.2, .9, 1.]))["drawdown"] == -25
+
+
+# ---- local AI ----
+def test_ai_only_talks_to_this_computer():
+    for bad in ("https://api.example.com", "http://10.0.0.5:11434", "http://127.0.0.1.evil.com:80", "http://127.0.0.1:1@evil.com"):
+        with pytest.raises(ValueError):
+            ai.LocalAI(bad)
+    a = ai.LocalAI()
+    a.http.get = lambda *k, **w: type("R", (), {"json": lambda s: dict(models=[
+        dict(name="qwen3:4b"), dict(name="big:120b-cloud"), dict(name="x:1", remote_host="https://ollama.com")])})()
+    assert a.models() == ["qwen3:4b"]
+    with pytest.raises(ai.AIError):
+        a.pull("big:120b-cloud", None)
+
+
+def test_invented_numbers_are_flagged():
+    facts = "Close ₹1,234.50, score 71.6, P/E 17.51, 50-day average, sales growth 11.2%"
+    assert ai.unsupported_numbers("1. Close is ₹1,234.50 with P/E 17.5.\n2. Growth 11.2%, score 72, 50-day", facts) == []
+    assert ai.unsupported_numbers("It will reach ₹1,500 with 95% certainty", facts) == ["1,500", "95"]
+
+
+def test_ai_answers_stream_and_stay_grounded(tmp_path):
+    class Fake:
+        def models(self): return ["m"]
+        def stream(self, model, msgs):
+            assert "FACTS" in msgs[0]["content"] and "tools" not in msgs[0]
+            assert "average_price" not in str(msgs)
+            yield "Target is ₹"
+            yield "987654"
+    app = create_app(tmp_path, FakeKite(), Fake())
+    app.engine.scan("demo")
+    c, hd = app.test_client(), {"X-Advisor": "1"}
+    before = c.get("/api/results").get_json()["scan"]
+    r = c.post("/api/ai/ask", json=dict(symbol="DEMO001", question="Buy?"), headers=hd)
+    out = [json.loads(x) for x in r.text.splitlines()]
+    assert out[-1] == dict(done=True, unsupported=["987654"])
+    assert c.get("/api/results").get_json()["scan"] == before   # AI text changes no advice
+
+
+# ---- alerts ----
+def test_alerts_fire_once(web):
+    app, c, hd = web
+    app.engine.scan("demo")
+    c.post("/api/settings", json=dict(source="demo", api_key=""), headers=hd)
+    p = app.engine.store.blob("scan")["rows"][0]
+    for kind, k in (("above", .9), ("below", .9), ("above", 1.1)):
+        assert c.post("/api/alerts", json=dict(symbol=p["symbol"], kind=kind, price=p["close"] * k), headers=hd).status_code == 200
+    assert c.post("/api/alerts", json=dict(symbol=p["symbol"], kind="above", price="nan"), headers=hd).status_code == 400
+    assert c.post("/api/alerts", json=dict(symbol="NOPE", kind="above", price=1), headers=hd).status_code == 400
+    c.post("/api/check", json={}, headers=hd)
+    c.post("/api/check", json={}, headers=hd)
+    assert len(c.get("/api/status").get_json()["events"]) == 1
+    c.post("/api/seen", json={}, headers=hd)
+    assert c.get("/api/status").get_json()["events"] == []
+
+
+def test_advice_change_is_reported(web):
+    w = web[0].engine.watch
+    w.advice_changes(dict(A="BUY", B="BUY"), dict(A="AVOID", B="BUY"), ["A", "B", "C"])
+    assert [e["symbol"] for e in w.events()] == ["A"]
+
+
+def test_risks_come_from_figures(d):
+    _, info = m.analyse(d)
+    r = " ".join(research.risks(dict(trailingEps=-2, debtToEquity=250, revenueGrowth=-.1, sector="Technology"), {}, dict(liquid=True), d, info))
+    assert "Loss-making" in r and "2.5 times" in r and "Sales are shrinking" in r
+    assert "debt" not in " ".join(research.risks(dict(trailingEps=2, debtToEquity=900, sector="Financial Services"), {}, dict(liquid=True), d, info)).lower()
 
 
 # ---- advice ----
@@ -203,11 +311,13 @@ def test_split_triggers_full_refetch(tmp_path, d):
 # ---- read-only guarantee ----
 def test_client_cannot_trade():
     k = ReadOnlyKite("k", "t")
-    for p in ("/orders", "/orders/regular", "/gtt/triggers", "/portfolio/holdings/authorise", "/instruments/NSE/../../orders", "/user/profile\n"):
+    for p in ("/orders", "/orders/regular", "/connect/basket", "/gtt/triggers", "/portfolio/holdings/authorise", "/instruments/NSE/../../orders", "/user/profile\n"):
         with pytest.raises(PermissionError):
             k._get(p)
     src = inspect.getsource(kite_mod)
     assert src.count("http.post") == 1 and "http.put" not in src and "http.delete" not in src
+    code = "".join(p.read_text() for p in Path(kite_mod.__file__).parents[1].glob("**/*.py") if "tests" not in p.parts)
+    assert "/orders" not in code and "place_order" not in code and "kiteconnect" not in code
 
 
 # ---- web app ----
@@ -253,7 +363,17 @@ def test_demo_scan_end_to_end(web):
         if "BUY" in x["action"]:
             assert x["plan"]["rr"] >= pl.MIN_RR and x["tech"] >= pl.BUY_SCORE
     s = c.get("/api/stock/DEMO001").get_json()
-    assert len(s["votes"]) >= 30 and len(s["candles"]) == 180
+    assert len(s["votes"]) >= 30 and len(s["candles"]) == 1000
+
+
+def test_every_buy_has_research_and_risks(web):
+    app, c, _ = web
+    app.engine.scan("demo")
+    buys = [r["symbol"] for r in app.engine.store.blob("scan")["rows"] if "BUY" in r["action"]]
+    assert buys
+    for s in buys:
+        j = c.get("/api/stock/" + s).get_json()
+        assert j["profile"]["about"] and len(j["risks"]) >= 1 and j["history"]
 
 
 def test_expired_login_is_explained(web):

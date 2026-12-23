@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS fundamentals(symbol TEXT PRIMARY KEY, at REAL, body T
 CREATE TABLE IF NOT EXISTS blobs(name TEXT PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS suggestions(src TEXT, symbol TEXT, date TEXT, close REAL, body TEXT,
   PRIMARY KEY(src, symbol, date));
+CREATE TABLE IF NOT EXISTS watchlist(symbol TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, symbol TEXT, kind TEXT, price REAL, note TEXT, fired TEXT);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, text TEXT, seen INTEGER DEFAULT 0);
 """
 
 
