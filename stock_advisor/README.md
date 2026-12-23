@@ -72,6 +72,8 @@ Not included: Elliott waves and Gann (too subjective to test), news, options dat
 
 ## How well does it work? Read this before using real money
 
+_These figures predate a fix for broken price histories and are being re-measured._
+
 Tested on 23 December 2026 with Yahoo Finance prices for about 2,000 NSE shares, November 2022 to December 2026.
 
 | Buy and sell rules | Result |

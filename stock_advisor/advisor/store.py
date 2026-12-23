@@ -23,6 +23,21 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, 
 """
 
 
+def after_last_break(d):
+    """Only the history that is comparable with today's price.
+
+    Free data has unadjusted splits and demergers, and years-long holes where a share
+    was not traded. An average across such a break means nothing, so drop what precedes
+    it. NSE limits most shares to 20% a day, so these overnight jumps are not trading.
+    """
+    if len(d) < 2:
+        return d
+    jump = d.open / d.close.shift() - 1
+    hole = d.index.to_series().diff().dt.days > 30
+    bad = ((jump < -0.30) | (jump > 0.40) | hole).to_numpy().nonzero()[0]
+    return d.iloc[bad[-1]:] if len(bad) else d
+
+
 class Store:
     def __init__(self, folder):
         self.dir = Path(folder)
@@ -73,7 +88,7 @@ class Store:
             d = pd.read_sql_query("SELECT date,open,high,low,close,volume FROM candles WHERE src=? AND symbol=? "
                                   "ORDER BY date", c, params=(src, symbol))
         d["date"] = pd.to_datetime(d["date"])
-        return d.set_index("date")
+        return after_last_break(d.set_index("date"))
 
     def replace_candles(self, src, symbol, d, session):
         rows = [(src, symbol, f"{t:%Y-%m-%d}", *map(float, r)) for t, r in

@@ -16,7 +16,7 @@ from advisor.data import IST, KiteSource, clean, equities, last_session, synthet
 from advisor.engine import advise
 from advisor.fundamentals import score_fundamentals
 from advisor.kite import KiteError, ReadOnlyKite
-from advisor.store import Store
+from advisor.store import Store, after_last_break
 from app import create_app
 
 DATES = pd.bdate_range("2021-01-01", periods=700)
@@ -304,6 +304,19 @@ def test_equities_filter():
     u = equities([row("INFY"), row("BAJAJ-AUTO"), row("M&M"), row("NIFTYBEES", "Nippon Nifty BeES"), row("X-SM"), row("7GS-GS"),
                   row("GOLDETF", "x"), row("HEALTHCARE", "MIRAEAMC - HEALTHCARE"), row("SBIMID150", "SBIAMC-SBIMID150"), row("HDFCAMC", "HDFC AMC"), row("NIFTY 50", segment="INDICES")])
     assert list(u) == ["INFY", "BAJAJ-AUTO", "M&M", "HDFCAMC"]
+
+
+def test_history_before_a_break_is_ignored(d):
+    split = d.copy()
+    split.iloc[:400, :4] *= 5                                   # unadjusted 1:5 split at bar 400
+    assert after_last_break(split).index[0] == d.index[400]
+    hole = d.drop(d.index[200:300])                             # months without trading
+    assert after_last_break(hole).index[0] == d.index[300]
+    crash = d.copy()
+    crash.iloc[500, 3] *= .7                                    # a real crash during the day is kept
+    crash.iloc[500, 2] = crash.iloc[500, 3]
+    crash.iloc[501:, :4] *= .7
+    assert len(after_last_break(crash)) == len(d) == len(after_last_break(d))
 
 
 def test_split_triggers_full_refetch(tmp_path, d):

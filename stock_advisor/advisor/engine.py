@@ -225,6 +225,10 @@ class Engine:
             d = cache.setdefault(sym, self.store.candles(source, sym))
             plan = json.loads(body)
             if np.datetime64(day) not in d.index:
+                # Never drop a suggestion silently: that would flatter the record.
+                out.append(dict(symbol=sym, date=day, setup=plan["setup"], entry=plan["entry"], stop=plan["stop"],
+                                target=plan["target"], status="Cannot be judged: split, demerger or trading halt",
+                                bought=None, exited=None, ret=None))
                 continue
             i = d.index.get_loc(np.datetime64(day))
             k = float(d.close.iloc[i]) / close  # rescales old prices after a split or bonus
