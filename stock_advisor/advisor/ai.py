@@ -17,6 +17,7 @@ SUGGESTED = "gemma3:4b"
 SYSTEM = """You explain stock research to an ordinary Indian investor in short, plain English.
 Rules:
 - Use only the FACTS below. If they do not answer the question, say so. Never invent figures, news or events.
+- Say what each number measures, using its label in FACTS. Share price changes are not sales growth.
 - Copy numbers exactly as written in FACTS. Do not calculate new ones.
 - The app's advice and price levels are fixed. Explain them; never replace them or give your own.
 - Always cover what could go wrong. Never promise or imply a certain profit.
@@ -25,7 +26,7 @@ Rules:
 NOTE = """Write a research note of at most 300 words with these headings:
 ### The company
 ### Why the app says {action}
-### What could go wrong
+### What could go wrong (start with the backtest result of the app's rules)
 ### What to watch next"""
 
 
@@ -121,10 +122,13 @@ def facts(detail, performance=None):
     say(f"RSI {r['rsi']}, ADX {r['adx']}")
     say("Support: " + (", ".join(f"₹{x['price']:,.2f}" for x in detail["supports"][:3]) or "none found"))
     say("Resistance: " + (", ".join(f"₹{x['price']:,.2f}" for x in detail["resistances"][:3]) or "none found"))
-    say("Price history: " + ", ".join(f"{x['period']} {x['ret']}%" for x in detail["history"]))
+    for x in detail["history"]:
+        say(f"Share price fall, {x['period'].lower()}: {x['ret']}%" if "fall" in x["period"] else
+            f"Share price change over {x['period']}: {x['ret']}% (this is the share price, not sales or profit)")
     f = detail["fundamentals"]
     if f:
-        say("Fundamentals: " + ", ".join(f"{i['name']} {i['value']}" for i in f["items"]))
+        for i in f["items"]:
+            say(f"{i['name']}: {i['value']} ({'good' if i['score'] >= 67 else 'fair' if i['score'] >= 34 else 'poor'})")
     prof = detail["profile"]
     about = prof.get("about", {})
     if about:
@@ -132,7 +136,7 @@ def facts(detail, performance=None):
         say("Business description: " + str(about.get("longBusinessSummary", "not available"))[:1200])
     if prof.get("years") and prof.get("currency") == "INR":
         for y in prof["years"][-3:]:
-            say(f"Year to {y['year']} (₹ crore): " + ", ".join(f"{k} {v:,.0f}" for k, v in y.items() if k != "year"))
+            say(f"Company accounts for the year to {y['year']}, in ₹ crore: " + ", ".join(f"{k} {v:,.0f}" for k, v in y.items() if k != "year"))
     me = next((x for x in detail["peers"] if x["me"]), None)
     if me:
         say(f"Size rank among scanned companies in its industry: {me['rank']}")
