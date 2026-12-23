@@ -29,6 +29,14 @@ def ratio(a, b):
     return a / b.where(b != 0)
 
 
+def windows(s, n, fn):
+    """fn over every trailing window of n bars (rows of a 2-D view); far faster than rolling.apply."""
+    out = np.full(len(s), np.nan)
+    if len(s) >= n:
+        out[n - 1:] = fn(np.lib.stride_tricks.sliding_window_view(s.to_numpy(float), n))
+    return pd.Series(out, s.index)
+
+
 def sign(cond_up, cond_down, valid):
     v = pd.Series(0.0, index=valid.index)
     v[cond_up] = 1.0
@@ -257,7 +265,7 @@ def analyse(d: pd.DataFrame, index_close: pd.Series | None = None):
     span_a, span_b = ((conv + base) / 2).shift(26), ((h.rolling(52).max() + l.rolling(52).min()) / 2).shift(26)
     top, bot = np.maximum(span_a, span_b), np.minimum(span_a, span_b)
     V[T, "Ichimoku cloud"] = (sign(c > top, c < bot, span_b.notna()) + sign(conv > base, conv < base, base.notna())) / 2
-    aroon = lambda s, f: s.rolling(26).apply(f, raw=True) / 25
+    aroon = lambda s, f: windows(s, 26, lambda w: f(w, axis=1)) / 25
     V[T, "Aroon"] = aroon(h, np.argmax) - aroon(l, np.argmin)
     slope = (s50 - s50.shift(20)) / 20
     V[T, "50-day trend slope"] = clip(ratio(slope * 20, 3 * a))
@@ -280,7 +288,7 @@ def analyse(d: pd.DataFrame, index_close: pd.Series | None = None):
     d_ = k_.rolling(3).mean()
     V[M, "Stochastic"] = sign((k_ > d_) & (k_ < 80), (k_ < d_) & (k_ > 20), d_.notna())
     tp = (h + l + c) / 3
-    mean_dev = tp.rolling(20).apply(lambda x: np.abs(x - x.mean()).mean(), raw=True)
+    mean_dev = windows(tp, 20, lambda w: np.abs(w - w.mean(1, keepdims=True)).mean(1))
     V[M, "CCI"] = clip(ratio(tp - sma(tp, 20), 0.015 * mean_dev) / 100)
     V[M, "Williams %R"] = clip((100 * ratio(c - ll, hh - ll) - 50) / 40)
     V[M, "Rate of change (60d)"] = clip(c.pct_change(60, fill_method=None) / 0.20)

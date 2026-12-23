@@ -24,7 +24,7 @@ NIFTY = "NIFTY 50"
 # Series suffixes Kite appends for bonds, SME, trade-to-trade etc. Real names such as
 # BAJAJ-AUTO have longer suffixes and are kept.
 OTHER_SERIES = re.compile(r"-[A-Z0-9]{2}$")
-FUNDS = re.compile(r"\bETF\b|BEES\b|\bFUND\b|\bAMC -|MUTUAL|LIQUID|\bGOLD\b.*\bSILVER\b", re.I)
+FUNDS = re.compile(r"\bETF\b|BEES\b|\bFUND\b|AMC\s*-|MUTUAL|LIQUID|\bGOLD\b.*\bSILVER\b", re.I)
 
 
 def last_session(now=None):

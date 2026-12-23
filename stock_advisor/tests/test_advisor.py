@@ -174,8 +174,8 @@ def row(s, name="Some Company Ltd", token="1", **k):
 
 def test_equities_filter():
     u = equities([row("INFY"), row("BAJAJ-AUTO"), row("M&M"), row("NIFTYBEES", "Nippon Nifty BeES"), row("X-SM"), row("7GS-GS"),
-                  row("GOLDETF", "x"), row("NIFTY 50", segment="INDICES")])
-    assert list(u) == ["INFY", "BAJAJ-AUTO", "M&M"]
+                  row("GOLDETF", "x"), row("HEALTHCARE", "MIRAEAMC - HEALTHCARE"), row("SBIMID150", "SBIAMC-SBIMID150"), row("HDFCAMC", "HDFC AMC"), row("NIFTY 50", segment="INDICES")])
+    assert list(u) == ["INFY", "BAJAJ-AUTO", "M&M", "HDFCAMC"]
 
 
 def test_split_triggers_full_refetch(tmp_path, d):
