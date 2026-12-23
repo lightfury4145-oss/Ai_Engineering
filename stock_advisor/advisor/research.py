@@ -27,11 +27,18 @@ def fetch(symbol, store, demo=False):
         return old
     import yfinance as yf
     t = yf.Ticker(f"{symbol}.NS")
-    try:
-        info = t.info or {}
-    except Exception as e:  # yfinance raises many unrelated types
-        log.warning("research %s: %s", symbol, type(e).__name__)
-        return old or {}
+    info = {}
+    for wait in (0, 2, 5):  # Yahoo refuses some requests when many are made in a row
+        time.sleep(wait)
+        try:
+            info = t.info or {}
+        except Exception as e:  # yfinance raises many unrelated types
+            log.warning("research %s: %s", symbol, type(e).__name__)
+        if any(info.get(k) is not None for k in ABOUT):
+            break
+        t = yf.Ticker(f"{symbol}.NS")
+    else:
+        return old or {}  # not saved, so opening the stock later tries again
     out = dict(about={k: info[k] for k in ABOUT if info.get(k) is not None}, years=[], news=[], at=time.time())
     years, complete = {}, bool(out["about"])
     for label, (sheet, row) in LINES.items():

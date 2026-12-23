@@ -72,30 +72,29 @@ Not included: Elliott waves and Gann (too subjective to test), news, options dat
 
 ## How well does it work? Read this before using real money
 
-_These figures predate a fix for broken price histories and are being re-measured._
-
 Tested on 23 December 2026 with Yahoo Finance prices for about 2,000 NSE shares, November 2022 to December 2026.
 
 | Buy and sell rules | Result |
 |---|---|
-| Simulated trades | 24,648 |
+| Simulated trades | 24,147 |
 | Trades that made money | 31.8% |
-| Average result per trade, after 0.4% costs | +0.02% |
-| Compared with holding the average stock on the same days | **-0.56 points per trade** (95% range -0.72 to -0.42) |
-| One account, 10 stocks at a time | -12.0% in total, worst fall -38.3% |
-| Average stock, held | +79.3% in total, worst fall -27.8% |
+| Average result per trade, after 0.4% costs | +0.05% |
+| Compared with holding the average stock on the same days | **-0.54 points per trade** (95% range -0.69 to -0.39) |
+| One account, 10 stocks at a time | +1.0% in total, worst fall -44.6% |
+| Average stock, held | +80.4% in total, worst fall -27.6% |
 | Nifty 50, held | +38.9% in total, worst fall -15.8% |
 
 **The buy signals lost to simply holding.** Treat the list as a starting point for research, not as trades to copy.
 
 | Prediction model (dates it had not seen) | Result |
 |---|---|
-| Accuracy at picking which stocks beat the median over 20 days | 52.6% (a coin flip gets 50%; 95% range 51.4% to 53.5%) |
-| Weakest tenth compared with the average stock | -1.01% over 20 days |
-| Best tenth compared with the average stock | +0.26% (95% range -0.33% to +0.84%, so not proven) |
+| Accuracy at picking which stocks beat the median over 20 days | 52.5% (a coin flip gets 50%; 95% range 51.4% to 53.5%) |
+| Weakest tenth compared with the average stock | -1.04% over 20 days |
+| Best tenth compared with the average stock | +0.35% (95% range -0.28% to +0.91%, so not proven) |
 
-It has slight skill, mostly at spotting stocks to avoid. It was trained on 218,927 samples from that download, not on all market
-history. Delisted companies are missing, which flatters every figure, and fundamentals could not be tested because
+It has slight skill, mostly at spotting stocks to avoid. It was trained on 214,453 samples from that download, not on all market
+history. Prices from before an unadjusted split, demerger or long trading gap are ignored.
+Delisted companies are missing, which flatters every figure, and fundamentals could not be tested because
 free sources only give today's numbers. **Performance** in the app repeats all of this on your own data.
 
 This is not registered investment advice. Giving its suggestions to other people in India may need SEBI registration.
