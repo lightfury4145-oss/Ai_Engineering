@@ -37,6 +37,15 @@ def number(x):
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
 
 
+def pe_conflict(f):
+    """(P/E from company totals, P/E per share) when Yahoo contradicts itself, else None.
+    Usual cause: earnings per share not adjusted after a split, or a changed share count."""
+    cap, profit, pe = (number(f.get(k)) for k in ("marketCap", "netIncomeToCommon", "trailingPE"))
+    if cap and profit and profit > 0 and pe and pe > 0 and not 0.75 < cap / profit / pe < 1.33:
+        return cap / profit, pe
+    return None
+
+
 def score_fundamentals(raw, price=None):
     """Returns None when there is too little data to judge fairly."""
     f = {k: number(v) for k, v in raw.items()}
@@ -46,7 +55,10 @@ def score_fundamentals(raw, price=None):
     ni, cfo, eps, bv = (f.get(k) for k in ("netIncomeToCommon", "operatingCashflow", "trailingEps", "bookValue"))
     if ni and ni > 0 and cfo is not None:
         f["cashConversion"] = cfo / ni
-    if price and eps and bv and eps > 0 and bv > 0:
+    conflict = pe_conflict(f)
+    if conflict:
+        f["trailingPE"], f["peg"] = max(conflict), None  # take the less flattering figure
+    elif price and eps and bv and eps > 0 and bv > 0:
         f["grahamRatio"] = price / math.sqrt(22.5 * eps * bv)
     bank = "financ" in str(raw.get("sector", "")).lower()
 
@@ -85,26 +97,31 @@ def fetch_raw(symbols, store, progress, demo=False):
     if not todo:
         return out
     import yfinance as yf
-    failures = 0
-    for n, s in enumerate(todo):
-        progress(n, len(todo), s)
+    failures, queue, tried = 0, list(todo), set()
+    while queue:
+        s = queue.pop(0)
+        progress(len(todo) - len(queue) - 1, len(todo), s)
         try:
             info = yf.Ticker(f"{s}.NS").info or {}
-            raw = {k: info[k] for k in FIELDS if info.get(k) is not None}
-            failures = 0
         except Exception as e:  # yfinance raises many unrelated types
             log.warning("fundamentals %s: %s", s, type(e).__name__)
-            failures += 1
-            if failures >= 5:
-                log.warning("Yahoo stopped answering; the rest are marked as having no fundamentals")
-                break
-            time.sleep(2 * failures)
-            continue
-        if raw:
-            out[s] = raw
+            info = {}
+        raw = {k: info[k] for k in FIELDS if info.get(k) is not None}
+        if len(raw) >= 4:
+            failures, out[s] = 0, raw
             with store.db() as c:
                 c.execute("REPLACE INTO fundamentals VALUES(?,?,?)", (s, now, json.dumps(raw)))
-        time.sleep(0.4)
+            time.sleep(0.4)
+            continue
+        # A refusal looks the same as an empty answer, so try once more after the others.
+        failures += 1
+        if s not in tried:
+            tried.add(s)
+            queue.append(s)
+        if failures >= 8:
+            log.warning("Yahoo stopped answering; the rest are marked as having no fundamentals")
+            break
+        time.sleep(min(2 * failures, 8))
     return out
 
 

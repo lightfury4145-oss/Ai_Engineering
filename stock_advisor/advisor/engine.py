@@ -50,7 +50,7 @@ def advise(tech, plan, fund, regime_ok, liquid):
     if fund is not None and fund < MIN_FUND:
         return "WATCH", "Strong chart, but weak fundamentals"
     if fund is None:
-        return "BUY", "Chart only: fundamentals were not available, check them yourself"
+        return "WATCH", "Strong chart, but its fundamentals could not be checked; scan again later"
     return ("STRONG BUY", "Chart and fundamentals both strong") if tech >= 72 and fund >= 60 else \
         ("BUY", "Chart is strong and fundamentals pass")
 
@@ -145,8 +145,11 @@ class Engine:
 
         held = set(holdings)
         ranked = sorted((r for r in rows if r["liquid"] and r["tech"] is not None), key=lambda r: -r["tech"])
-        wanted = {r["symbol"] for r in ranked[:FUND_SHORTLIST]} | (held & {r["symbol"] for r in rows})
-        raw = fetch_raw(sorted(wanted), self.store, self.say("Checking fundamentals:"), demo=source == "demo")
+        # Everything that would be a BUY if its fundamentals are good goes first, in case the source starts refusing.
+        maybe = [r["symbol"] for r in ranked if advise(r["tech"], r["_plan"], 100, regime_ok, True)[0] in ("BUY", "STRONG BUY")]
+        wanted = list(dict.fromkeys([*maybe, *sorted(held & {r["symbol"] for r in rows}),
+                                     *(r["symbol"] for r in ranked[:FUND_SHORTLIST])]))
+        raw = fetch_raw(wanted, self.store, self.say("Checking fundamentals:"), demo=source == "demo")
         for r in rows:
             f = score_fundamentals(raw[r["symbol"]], r["close"]) if r["symbol"] in raw else None
             r["industry"] = raw.get(r["symbol"], {}).get("industry") or ""

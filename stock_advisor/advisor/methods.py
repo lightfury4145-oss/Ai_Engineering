@@ -265,7 +265,7 @@ def analyse(d: pd.DataFrame, index_close: pd.Series | None = None):
     span_a, span_b = ((conv + base) / 2).shift(26), ((h.rolling(52).max() + l.rolling(52).min()) / 2).shift(26)
     top, bot = np.maximum(span_a, span_b), np.minimum(span_a, span_b)
     V[T, "Ichimoku cloud"] = (sign(c > top, c < bot, span_b.notna()) + sign(conv > base, conv < base, base.notna())) / 2
-    aroon = lambda s, f: windows(s, 26, lambda w: f(w, axis=1)) / 25
+    aroon = lambda s, f: windows(s, 26, lambda w: 25 - f(w[:, ::-1], axis=1)) / 25  # latest day wins a tie
     V[T, "Aroon"] = aroon(h, np.argmax) - aroon(l, np.argmin)
     slope = (s50 - s50.shift(20)) / 20
     V[T, "50-day trend slope"] = clip(ratio(slope * 20, 3 * a))

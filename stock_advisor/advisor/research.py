@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 
-from .fundamentals import number
+from .fundamentals import number, pe_conflict
 
 log = logging.getLogger(__name__)
 MAX_AGE = 7 * 86400
@@ -91,6 +91,9 @@ def risks(raw, profile, row, d, info):
     if not bank and de is not None and de > 100: add(f"High debt: borrowings are {de / 100:.1f} times shareholders' money.")
     if not bank and (f.get("currentRatio") or 9) < 1: add(f"Short-term bills exceed short-term assets (current ratio {f['currentRatio']:.2f}).")
     if not bank and (f.get("freeCashflow") or 0) < 0: add("Free cash flow is negative: the business spends more cash than it brings in.")
+    if conflict := pe_conflict(raw):
+        pe = max(conflict)
+        add(f"Yahoo's figures disagree: the P/E works out as {conflict[0]:.0f} or {conflict[1]:.0f}. The higher one is used here; check the latest results.")
     if pe and pe > 60: add(f"Expensive: the price is {pe:.0f} times yearly earnings, so disappointment could hurt.")
     if (f.get("revenueGrowth") or 0) < 0: add(f"Sales are shrinking ({f['revenueGrowth']:.1%} against a year ago).")
     if (f.get("earningsGrowth") or 0) < 0: add(f"Profits are shrinking ({f['earningsGrowth']:.1%} against a year ago).")

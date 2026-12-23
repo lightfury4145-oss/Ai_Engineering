@@ -57,7 +57,8 @@ Fundamentals always come from Yahoo Finance, because Kite does not offer them.
    squeeze). They blend into a score from 0 to 100. The weights are judgement, not fitted to past data.
 2. **Prices.** Entry, target and stop come from support and resistance, volume profile, Fibonacci levels and
    the stock's normal daily range (ATR).
-3. **Fundamentals.** The 200 best charts and your holdings are checked on quality, growth, safety and value.
+3. **Fundamentals.** Every possible buy, the 200 best charts and your holdings are checked on quality, growth, safety and value.
+   If the figures cannot be fetched, the stock is marked WATCH, never BUY.
 4. **BUY** needs a chart score of 65 (70 when Nifty is below its 200-day average), a reward of at least 1.5 times
    the risk, enough daily trading to get out, and no weak fundamentals.
 
@@ -76,12 +77,12 @@ Tested on 23 December 2026 with Yahoo Finance prices for about 2,000 NSE shares,
 
 | Buy and sell rules | Result |
 |---|---|
-| Simulated trades | 24,147 |
+| Simulated trades | 24,162 |
 | Trades that made money | 31.8% |
 | Average result per trade, after 0.4% costs | +0.05% |
 | Compared with holding the average stock on the same days | **-0.54 points per trade** (95% range -0.69 to -0.39) |
-| One account, 10 stocks at a time | +1.0% in total, worst fall -44.6% |
-| Average stock, held | +80.4% in total, worst fall -27.6% |
+| One account, 10 stocks at a time | +0.6% in total, worst fall -44.6% |
+| Average stock, held | +81.1% in total, worst fall -27.6% |
 | Nifty 50, held | +38.9% in total, worst fall -15.8% |
 
 **The buy signals lost to simply holding.** Treat the list as a starting point for research, not as trades to copy.
@@ -89,10 +90,10 @@ Tested on 23 December 2026 with Yahoo Finance prices for about 2,000 NSE shares,
 | Prediction model (dates it had not seen) | Result |
 |---|---|
 | Accuracy at picking which stocks beat the median over 20 days | 52.5% (a coin flip gets 50%; 95% range 51.4% to 53.5%) |
-| Weakest tenth compared with the average stock | -1.04% over 20 days |
-| Best tenth compared with the average stock | +0.35% (95% range -0.28% to +0.91%, so not proven) |
+| Weakest tenth compared with the average stock | -1.08% over 20 days |
+| Best tenth compared with the average stock | +0.38% (95% range -0.25% to +0.94%, so not proven) |
 
-It has slight skill, mostly at spotting stocks to avoid. It was trained on 214,453 samples from that download, not on all market
+It has slight skill, mostly at spotting stocks to avoid. It was trained on 214,461 samples from that download, not on all market
 history. Prices from before an unadjusted split, demerger or long trading gap are ignored.
 Delisted companies are missing, which flatters every figure, and fundamentals could not be tested because
 free sources only give today's numbers. **Performance** in the app repeats all of this on your own data.

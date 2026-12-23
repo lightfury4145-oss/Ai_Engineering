@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import advisor.kite as kite_mod
-from advisor import ai, backtest as bt, methods as m, model, plan as pl, research
+from advisor import ai, backtest as bt, fundamentals, methods as m, model, plan as pl, research
 from advisor.data import IST, KiteSource, clean, equities, last_session, synthetic
 from advisor.engine import advise
 from advisor.fundamentals import score_fundamentals
@@ -267,7 +267,7 @@ def test_advice_gates():
     assert advise(80, poor, 70, True, True)[0] == "WATCH"
     assert advise(80, good, 20, True, True)[0] == "WATCH"
     assert advise(80, good, 70, True, False)[0] == "WATCH"
-    assert advise(80, good, None, True, True)[0] == "BUY"
+    assert advise(80, good, None, True, True)[0] == "WATCH"   # never a BUY on an unchecked company
     assert advise(30, good, 90, True, True)[0] == "AVOID"
 
 
@@ -279,6 +279,40 @@ def test_fundamentals():
     bank = score_fundamentals(dict(good, sector="Financial Services", debtToEquity=900))
     assert "Debt / equity" not in [i["name"] for i in bank["items"]]
     assert score_fundamentals(dict(good, trailingPE="Infinity", priceToBook=float("nan")))["score"] > 80
+
+
+def test_conflicting_pe_uses_the_less_flattering_figure(d):
+    raw = dict(sector="Industrials", returnOnEquity=.1, profitMargins=.1, revenueGrowth=.1, trailingPE=34.9, priceToBook=7, marketCap=2.02e11, netIncomeToCommon=1.64e9)
+    pe = next(i for i in score_fundamentals(raw)["items"] if i["name"] == "P/E")
+    assert pe["value"] == "123.17"
+    assert "disagree" in " ".join(research.risks(raw, {}, dict(liquid=True), d, m.analyse(d)[1]))
+    assert "disagree" not in " ".join(research.risks(dict(raw, trailingPE=120), {}, dict(liquid=True), d, m.analyse(d)[1]))
+
+
+def test_refused_fundamentals_are_retried(tmp_path, monkeypatch):
+    import yfinance as yf
+    calls = []
+    class Ticker:
+        def __init__(self, s): self.s = s
+        @property
+        def info(self):
+            calls.append(self.s)
+            if self.s == "A.NS" and calls.count("A.NS") == 1:
+                raise RuntimeError("429")
+            return dict(sector="x", trailingPE=10, priceToBook=1, returnOnEquity=.2)
+    monkeypatch.setattr(yf, "Ticker", Ticker)
+    monkeypatch.setattr(fundamentals.time, "sleep", lambda s: None)
+    out = fundamentals.fetch_raw(["A", "B"], Store(tmp_path), lambda *a: None)
+    assert set(out) == {"A", "B"} and calls == ["A.NS", "B.NS", "A.NS"]
+
+
+def test_aroon_uses_latest_day_on_ties():
+    x = synthetic(DATES, 4)
+    x[["open", "high", "low", "close"]] = 100.0
+    x.iloc[-20, 1] = x.iloc[-3, 1] = 110.0
+    x.iloc[-10, 2] = 90.0
+    v = m.analyse(x)[0].droplevel(0, axis=1)["Aroon"].iloc[-1]
+    assert v == pytest.approx((23 - 16) / 25)
 
 
 # ---- data ----
