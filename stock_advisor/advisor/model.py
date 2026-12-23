@@ -93,6 +93,9 @@ def evaluate(rows, calendar, progress=lambda *a: None):
     top = t[t.decile == 10].groupby("t").excess.mean()
     if ci is None:
         verdict = "Too few test dates to judge the prediction model."
+    elif ci[0] > 0 and (block_ci(top) or [0])[0] <= 0:
+        verdict = ("The prediction model ranked stocks better than chance on dates it had not seen, but its top picks did "
+                   "not clearly beat the average stock. Use it to avoid weak stocks, not as a reason to buy.")
     elif ci[0] > 0:
         verdict = "The prediction model ranked stocks better than chance on dates it had not seen. The edge is small, and past skill can fade."
     else:

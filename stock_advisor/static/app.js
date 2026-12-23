@@ -19,12 +19,19 @@ function table(cols,rows){return h("div",{class:"wrap"},h("table",{},h("thead",{
  h("tbody",{},rows.map(r=>h("tr",{},cols.map(c=>h("td",{class:c[2]?"r":null},c[1](r)))))))) }
 const link=r=>[h("button",{class:"link",onclick:()=>openStock(r.symbol)},r.symbol),r.name?h("div",{class:"muted small"},r.name):null];
 const demo=()=>res.scan?.source==="demo"&&h("div",{class:"note warn"},"Demo data: these companies and prices are made up. Choose a real price source in Settings.");
+// How the rules did in testing, shown wherever the app says BUY.
+function proof(){const b=res.backtest,ok=b&&b.source===res.scan?.source&&b.overall,see=h("button",{class:"btn small",onclick:()=>{$("#dlg").close();go("backtest")}},"See the test results");
+ if(!ok)return h("div",{class:"note warn"},"These rules have not been tested on this data yet, so nobody knows whether following them pays. ",see);
+ const x=Math.abs(b.overall.excess).toFixed(2),n=b.trades.toLocaleString("en-IN");
+ if(b.excess_ci?.[1]<0)return h("div",{class:"note bad"},h("b",{},"Do not buy on these signals alone. "),`In ${n} simulated past trades they earned ${x} percentage points less per trade than simply holding the average stock. Use this list as a starting point for your own research. `,see);
+ if(!(b.excess_ci?.[0]>0))return h("div",{class:"note warn"},`In ${n} simulated past trades these signals did no better than luck would explain. `,see);
+ return h("div",{class:"note"},`In ${n} simulated past trades these signals earned ${x} percentage points more per trade than holding the average stock. That may not continue. `,see)}
 const VIEWS={
  suggestions(){const s=res.scan;if(!s)return h("div",{class:"note"},"No scan yet. Press “Scan the market”. The first scan downloads five years of prices and can take a while; later ones are quicker.");
   const buys=s.rows.filter(r=>/BUY/.test(r.action));
   return[demo(),h("p",{class:"muted"},`${buys.length} buy suggestions from ${s.rows.length} stocks analysed. Prices as of ${s.session} close. Scanned ${s.at}.`),
   !s.regime_ok&&h("div",{class:"note warn"},"Nifty is below its 200-day average. Buying works less often in falling markets, so the bar for a BUY has been raised."),
-  !(res.backtest?.source===s.source&&res.backtest.excess_ci?.[0]>0)&&h("div",{class:"note warn"},"These rules have not been shown to beat simply holding the market. ",h("button",{class:"link btn small",onclick:()=>go("backtest")},"See the performance page")," before risking money."),
+  proof(),
   buys.length?table([["Stock",link],["Advice",r=>[tag(r.action),h("div",{class:"small muted"},r.plan.setup)]],["Last price",r=>inr(r.close),1],["Buy at or below",r=>h("b",{},inr(r.plan.entry)),1],
    ["Sell at (target)",r=>[h("b",{},inr(r.plan.target)),h("div",{class:"small up"},pct(100*(r.plan.target/r.plan.entry-1)))],1],["Exit if it falls to",r=>[h("b",{},inr(r.plan.stop)),h("div",{class:"small down"},pct(100*(r.plan.stop/r.plan.entry-1)))],1],
    ["Reward : risk",r=>r.plan.rr.toFixed(1),1],["Chart score",r=>r.tech?.toFixed(0),1],["Fundamentals",r=>r.fund==null?"no data":r.fund.toFixed(0),1]],buys)
@@ -148,7 +155,7 @@ async function openStock(sym){try{const d=await api("/api/stock/"+encodeURICompo
  const kind=h("select",{"aria-label":"Alert when price is"},h("option",{value:"above"},"rises to"),h("option",{value:"below"},"falls to")),ap=h("input",{type:"number",min:.05,step:.01,value:r.close,"aria-label":"Alert price",style:"width:120px"});
  const cr=x=>x==null?"–":x.toLocaleString("en-IN",{maximumFractionDigits:0}),yc=["Sales","Operating profit","Net profit","Total debt","Shareholders' equity","Operating cash flow","Free cash flow"].filter(k=>(P.years||[]).some(y=>y[k]!=null));
  $("#dlg").replaceChildren(h("div",{},h("div",{class:"top"},h("div",{},h("h2",{style:"margin:0"},r.symbol," ",tag(r.action)),h("div",{class:"muted"},A.longName||r.name,A.industry?" · "+A.industry:"")),h("button",{onclick:()=>$("#dlg").close()},"Close")),
- h("p",{},r.reason+"."),h("div",{class:"facts"},...[["Last close",inr(r.close)],...(buy?[["Buy at or below",inr(p.entry)],["Sell at",inr(p.target)],["Stretch target",inr(p.target2)],["Exit if it falls to",inr(p.stop)]]:H?[["If you own it",H[0]],["Sell if it closes below",inr(H[2])],["Next target",inr(H[3])]]:[]),["Chart score",r.tech?.toFixed(0)??"–"],["Fundamentals",r.fund?.toFixed(0)??"no data"],...(d.forecast!=null&&res.backtest?.model?.skilled?[["Model group (10 is best)",d.forecast]]:[])].map(([a,b])=>h("div",{class:"small muted"},a,h("b",{style:"color:var(--ink)"},b)))),
+ h("p",{},r.reason+"."),buy&&proof(),h("div",{class:"facts"},...[["Last close",inr(r.close)],...(buy?[["Buy at or below",inr(p.entry)],["Sell at",inr(p.target)],["Stretch target",inr(p.target2)],["Exit if it falls to",inr(p.stop)]]:H?[["If you own it",H[0]],["Sell if it closes below",inr(H[2])],["Next target",inr(H[3])]]:[]),["Chart score",r.tech?.toFixed(0)??"–"],["Fundamentals",r.fund?.toFixed(0)??"no data"],...(d.forecast!=null&&res.backtest?.model?.skilled?[["Model group (10 is best)",d.forecast]]:[])].map(([a,b])=>h("div",{class:"small muted"},a,h("b",{style:"color:var(--ink)"},b)))),
  buy&&h("p",{class:"muted small"},p.note+"."),d.forecast!=null&&res.backtest?.model?.skilled&&h("p",{class:"muted small"},(m=>`In tests on unseen dates, stocks in model group ${m.decile} beat the median stock ${m.actual}% of the time over 20 trading days.`)(res.backtest.model.deciles.find(m=>m.decile===d.forecast))),h("div",{class:"row"},wb,"Alert me when it",kind,ap,h("button",{onclick:()=>alertAt(kind.value,ap.value,"")},"Set alert"),buy&&h("button",{onclick:async()=>{await alertAt("below",p.entry,"Buy level");await alertAt("above",p.target,"Target");await alertAt("below",p.stop,"Stop: exit level");say.textContent="Alerts set at the buy, target and stop prices"}},"Alert at buy, target and stop"),say),
  h("div",{style:"height:10px"}),...stockChart(d),r.patterns.length?h("p",{},"Recent patterns: "+r.patterns.join(", ")):"",
  sec("Risks",h("ul",{},d.risks.map(x=>h("li",{},x)))),
@@ -161,7 +168,7 @@ async function openStock(sym){try{const d=await api("/api/stock/"+encodeURICompo
  h("div",{},h("h3",{},"Support and resistance"),[...d.resistances.slice(0,4).reverse().map(x=>["Resistance",x]),...d.supports.slice(0,4).map(x=>["Support",x])].map(([t,x])=>h("div",{class:"small"},`${t} ${inr(x.price)} `,h("span",{class:"muted"},x.kind+(x.kind==="Swing level"?`, touched ${x.touches}×`:""))))),
  h("div",{},h("h3",{},"Fundamentals"),f?f.items.map(i=>h("div",{class:"small"},`${i.name}: ${i.value} `,h("span",{class:"muted"},i.score>=67?"good":i.score>=34?"fair":"poor"))):h("div",{class:"small muted"},"Not available. Only the strongest charts and your holdings are looked up.")))),
  P.news?.length>0&&sec("Recent news",h("ul",{},P.news.map(n=>h("li",{},h("a",{href:n.url,target:"_blank",rel:"noopener noreferrer"},n.title),h("span",{class:"small muted"},` ${n.source} ${n.date}`))))),
- (buy||H?.[0]==="SELL")&&sec(buy?"Buy it on Kite":"Sell it on Kite",buy?order(r,"BUY",p.entry,p.stop):order(r,"SELL",r.close,0))));$("#dlg").showModal();$("#dlg").scrollTop=0}catch(e){fail(e)}}
+ (buy||H?.[0]==="SELL")&&sec(buy?"Buy it on Kite":"Sell it on Kite",buy&&proof(),buy?order(r,"BUY",p.entry,p.stop):order(r,"SELL",r.close,0))));$("#dlg").showModal();$("#dlg").scrollTop=0}catch(e){fail(e)}}
 $("#dlg").addEventListener("close",()=>{dispose();if(tab==="watch"||tab==="backtest")render()});
 setInterval(async()=>{if(!st.job?.running)try{st=await api("/api/status");head()}catch{}},30000);
 tab=TABS[location.hash.slice(1)]?location.hash.slice(1):"suggestions";

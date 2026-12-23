@@ -219,7 +219,7 @@ def create_app(folder=None, kite=None, ai=None):
         if not d:
             return jsonify(error="Not in the last scan"), 404
         bt = store.blob("backtest") or {}
-        text = ai_mod.facts(d, bt.get("verdict") if bt.get("source") == config()["source"] else "not run yet")
+        text = ai_mod.facts(d, bt.get("verdict") if bt.get("source") == (store.blob("scan") or {}).get("source") else "not run yet")
         msgs = ai_mod.messages(text, b.get("question"), b.get("history") or [])
         given = text + " " + str(b.get("question") or "")
 
