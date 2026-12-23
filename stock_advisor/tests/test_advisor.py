@@ -1,5 +1,6 @@
 import inspect
 import json
+import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -343,7 +344,8 @@ def test_web_guards_and_login(web, tmp_path):
     assert c.get("/", headers={"Host": "evil.example"}).status_code == 403
     assert c.post("/api/settings", json=dict(source="yahoo", api_key="key", api_secret="sec"), headers=hd).status_code == 200
     assert "sec" not in c.get("/api/status").get_json().values()
-    assert (tmp_path / "config.json").stat().st_mode & 0o77 == 0
+    if os.name == "posix":  # Windows has no mode bits; there the user's profile folder is private by its ACL
+        assert (tmp_path / "config.json").stat().st_mode & 0o77 == 0
     assert c.get("/callback?status=success&request_token=RT&state=wrong").status_code == 400
     c.get("/login")
     from urllib.parse import parse_qs, urlparse
