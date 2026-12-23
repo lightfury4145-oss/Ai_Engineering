@@ -184,6 +184,25 @@ def test_ai_only_talks_to_this_computer():
         a.pull("big:120b-cloud", None)
 
 
+def test_reasoning_is_kept_out_of_answers():
+    class Reply:
+        def __init__(self, body): self.body = body
+        def json(self): return self.body
+        def iter_lines(self): return [json.dumps(x).encode() for x in self.body]
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    a, sent = ai.LocalAI(), []
+    a.models = lambda: ["m"]
+    def post(url, json, **k):
+        if url.endswith("/show"):
+            return Reply(dict(capabilities=["completion", "thinking"]))
+        sent.append(json)
+        return Reply([dict(message=dict(thinking="secret", content="")), dict(message=dict(content="Hi")), dict(message=dict(content=""), done_reason="length")])
+    a.http.post = post
+    text = "".join(a.stream("m", []))
+    assert sent[0]["think"] is True and "secret" not in text and text.startswith("Hi") and "cut off" in text
+
+
 def test_invented_numbers_are_flagged():
     facts = "Close ₹1,234.50, score 71.6, P/E 17.51, 50-day average, sales growth 11.2%"
     assert ai.unsupported_numbers("1. Close is ₹1,234.50 with P/E 17.5.\n2. Growth 11.2%, score 72, 50-day", facts) == []

@@ -4,24 +4,39 @@ Runs on your own computer. It reads your Kite holdings, analyses NSE shares, and
 buy, at what price, where to sell for profit, and where to get out if it goes wrong.
 It contains no code that can place, change or cancel an order.
 
-## Start it
+## Install it
 
-Needs Python 3.11 or newer.
+**Windows and Mac.** On GitHub open **Actions**, then **Stock advisor**, then the latest green run. Under *Artifacts*
+download `StockAdvisor-Windows` or `StockAdvisor-macOS` (you must be signed in to GitHub), unzip it, and run
+`StockAdvisor-Setup.exe` or open `StockAdvisor.dmg`. The app is not signed with a paid certificate, so Windows shows
+"Windows protected your PC" (More info, Run anyway) and Mac needs a right-click, then Open.
+The Mac build is for Apple silicon.
+
+**From source, any system.** Needs Python 3.11 or newer.
 
 ```bash
 cd stock_advisor
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python app.py
+python main.py                   # add --browser to use your browser instead of a window
 ```
 
-Your browser opens http://127.0.0.1:5000. Press **Scan the market**. To look around first with
-made-up companies, choose **Demo** in Settings.
+Press **Scan the market**. To look around first with made-up companies, choose **Demo** in Settings.
+The first real scan downloads five years of prices for about 2,400 shares, so allow 10 minutes or more.
+
+## Add the local AI (optional)
+
+1. Install Ollama from https://ollama.com and start it.
+2. In **Settings**, press **Download gemma3:4b** (a few GB, once). You can choose any other local model you have.
+
+The AI writes research notes and answers questions using only the facts the app shows. It has no tools, cannot see your
+account, and does not decide the advice. Cloud-hosted Ollama models are hidden, so nothing you ask leaves
+your computer. Without a graphics card, a note takes a few minutes.
 
 ## Connect Kite
 
-1. Create an app at https://developers.kite.trade with the redirect URL `http://127.0.0.1:5000/callback`.
+1. Create an app at https://developers.kite.trade with the redirect URL `http://127.0.0.1:8765/callback`.
 2. Paste its API key and secret into **Settings**, save, then press **Log in to Kite**.
    You sign in on Zerodha's own page; this app never sees your password.
 3. Kite ends every login early each morning, so log in again each day.
@@ -48,17 +63,49 @@ Fundamentals always come from Yahoo Finance, because Kite does not offer them.
 
 Not included: Elliott waves and Gann (too subjective to test), news, options data, and intraday trading.
 
-## Before you use real money
+## You stay in control of the money
 
-- Run the **Backtest** after your first scan. It replays the chart rules over the downloaded history, after costs, and says
-  plainly whether they beat holding the average stock. If they did not, do not follow the signals.
-- Watch **Track record** for a few months. Every suggestion is saved and followed to its end.
-- Suggestions can lose money, and this is not registered investment advice. It is for your own use; giving
-  its suggestions to other people in India may need SEBI registration.
+- The app can only *read* from Kite: profile, holdings, prices. Every request is checked against a short read-only list,
+  and a test fails the build if order code ever appears.
+- **Review on Kite** opens Zerodha's own page with the order filled in. Nothing happens unless you confirm it there.
+- Alerts only notify you, and only while the app is open.
+
+## How well does it work? Read this before using real money
+
+Tested on 23 December 2026 with Yahoo Finance prices for about 2,000 NSE shares, November 2022 to December 2026.
+
+| Buy and sell rules | Result |
+|---|---|
+| Simulated trades | 24,648 |
+| Trades that made money | 31.8% |
+| Average result per trade, after 0.4% costs | +0.02% |
+| Compared with holding the average stock on the same days | **-0.56 points per trade** (95% range -0.72 to -0.42) |
+| One account, 10 stocks at a time | -12.0% in total, worst fall -38.3% |
+| Average stock, held | +79.3% in total, worst fall -27.8% |
+| Nifty 50, held | +38.9% in total, worst fall -15.8% |
+
+**The buy signals lost to simply holding.** Treat the list as a starting point for research, not as trades to copy.
+
+| Prediction model (dates it had not seen) | Result |
+|---|---|
+| Accuracy at picking which stocks beat the median over 20 days | 52.6% (a coin flip gets 50%; 95% range 51.4% to 53.5%) |
+| Weakest tenth compared with the average stock | -1.01% over 20 days |
+| Best tenth compared with the average stock | +0.26% (95% range -0.33% to +0.84%, so not proven) |
+
+It has slight skill, mostly at spotting stocks to avoid. It was trained on 218,927 samples from that download, not on all market
+history. Delisted companies are missing, which flatters every figure, and fundamentals could not be tested because
+free sources only give today's numbers. **Performance** in the app repeats all of this on your own data.
+
+This is not registered investment advice. Giving its suggestions to other people in India may need SEBI registration.
 
 ## Files
 
-`advisor/methods.py` methods · `plan.py` prices and trade simulation · `engine.py` scan and advice ·
-`backtest.py` · `fundamentals.py` · `kite.py` read-only client · `data.py` price sources.
-`data/` holds your key, login and cache; it is ignored by git and must stay private.
-Run the tests with `pip install pytest && pytest`.
+`advisor/methods.py` chart methods · `plan.py` price levels and trade simulation · `engine.py` scan and advice ·
+`backtest.py` and `model.py` testing · `fundamentals.py` and `research.py` companies · `ai.py` local AI · `watch.py` alerts ·
+`kite.py` read-only client · `data.py` price sources · `packaging/` installers.
+
+Everything is stored on your computer: in `data/` when run from source, otherwise in
+`%LOCALAPPDATA%\StockAdvisor` (Windows) or `~/Library/Application Support/StockAdvisor` (Mac).
+It includes your Kite key and daily login, unencrypted but in your own user folder, so do not share it.
+
+Tests: `pip install pytest && pytest`. Installers: `pip install pyinstaller && pyinstaller packaging/stock_advisor.spec`.

@@ -13,7 +13,7 @@ import re
 import requests
 
 URL = "http://127.0.0.1:11434"
-SUGGESTED = "qwen3:4b"
+SUGGESTED = "gemma3:4b"
 SYSTEM = """You explain stock research to an ordinary Indian investor in short, plain English.
 Rules:
 - Use only the FACTS below. If they do not answer the question, say so. Never invent figures, news or events.
@@ -50,6 +50,13 @@ class LocalAI:
         except (requests.RequestException, ValueError, KeyError):
             return None
 
+    def _reasons(self, model):
+        try:
+            r = self.http.post(self.url + "/api/show", json=dict(model=model), timeout=10)
+            return "thinking" in r.json().get("capabilities", [])
+        except (requests.RequestException, ValueError):
+            return False
+
     def pull(self, name, progress):
         if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(:[a-zA-Z0-9._-]+)?", name) or "cloud" in name:
             raise AIError("That is not a valid local model name")
@@ -69,8 +76,11 @@ class LocalAI:
             raise AIError("Ollama is not running. Install it from ollama.com, start it, then try again.")
         if model not in local:
             raise AIError(f"The model {model} is not downloaded yet. Do that in Settings.")
-        body = dict(model=model, messages=messages, stream=True, think=False,
+        body = dict(model=model, messages=messages, stream=True,
                     options=dict(temperature=0.2, num_ctx=8192, num_predict=900))
+        if self._reasons(model):
+            # Ask for the reasoning separately, or some models mix it into the answer.
+            body["think"], body["options"]["num_predict"] = True, 4000
         try:
             with self.http.post(self.url + "/api/chat", json=body, stream=True, timeout=(5, 600)) as r:
                 for line in r.iter_lines():
@@ -80,6 +90,8 @@ class LocalAI:
                     text = j.get("message", {}).get("content", "")
                     if text:
                         yield text
+                    if j.get("done_reason") == "length":
+                        yield "\n\n(The answer was cut off because it got too long.)"
         except requests.RequestException as e:
             raise AIError(f"Ollama stopped answering ({type(e).__name__})") from None
 
