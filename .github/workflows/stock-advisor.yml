@@ -33,6 +33,15 @@ jobs:
       - run: pip install -r requirements.txt pytest pyinstaller
       - run: python -m pytest -q tests
       - run: pyinstaller --noconfirm packaging/stock_advisor.spec
+      - name: Check START.bat from a clean folder, twice
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\my test folder"
+          git archive -o "%RUNNER_TEMP%\src.zip" HEAD
+          tar -xf "%RUNNER_TEMP%\src.zip" -C "%RUNNER_TEMP%\my test folder"
+          call "%RUNNER_TEMP%\my test folder\START.bat" --self-test < nul || exit /b 1
+          call "%RUNNER_TEMP%\my test folder\START.bat" --self-test < nul || exit /b 1
       - name: Check the packaged app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

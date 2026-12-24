@@ -12,6 +12,8 @@ download `StockAdvisor-Windows` or `StockAdvisor-macOS` (you must be signed in t
 "Windows protected your PC" (More info, Run anyway) and Mac needs a right-click, then Open.
 The Mac build is for Apple silicon.
 
+**Windows, from the source files.** Double-click `START.bat`. The first start installs what is needed, including Python if missing.
+
 **From source, any system.** Needs Python 3.11 or newer.
 
 ```bash
