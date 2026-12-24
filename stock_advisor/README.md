@@ -50,6 +50,9 @@ your computer. Without a graphics card, a note takes a few minutes.
 
 Fundamentals always come from Yahoo Finance, because Kite does not offer them.
 
+The advice is worked out from daily closing prices. **Price now** on the buy list is fetched separately: every 5 minutes from
+Yahoo (which can lag the market by several minutes), or every minute from Kite's paid plan.
+
 ## How it decides
 
 1. **Charts.** Every share gets more than 30 methods in five groups: trend (moving averages, Supertrend, ADX,

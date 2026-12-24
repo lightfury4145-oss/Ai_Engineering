@@ -10,7 +10,8 @@ from .data import IST
 from .kite import KiteError
 
 log = logging.getLogger(__name__)
-EVERY = 60  # seconds between price checks
+EVERY = 60       # seconds between price checks
+YAHOO_BUYS = 5   # Yahoo refuses heavy use, so the whole buy list is refreshed every 5th check
 
 
 def market_open(now=None):
@@ -94,13 +95,19 @@ class Watch:
                 self.event(s, f"Advice changed from {a} to {b}")
 
     # --- price checks ---
-    def check(self):
-        """Fetch prices for everything watched and fire alerts whose level was reached."""
+    def buys(self):
+        scan = self.store.blob("scan") or {}
+        return [r["symbol"] for r in scan.get("rows", []) if "BUY" in r["action"]] if scan.get("source") == self.source() else []
+
+    def check(self, buys=True):
+        """Fetch prices for everything watched (and the buy list) and fire alerts whose level was reached."""
         with self.lock:
             open_ = [a for a in self.alerts() if not a["fired"]]
             try:
-                self.prices = live_prices(self.source(), self.kite, self.store,
-                                          self.symbols() + [a["symbol"] for a in open_])
+                now = datetime.now(IST).strftime("%d %b, %H:%M")
+                fresh = live_prices(self.source(), self.kite, self.store,
+                                    self.symbols() + [a["symbol"] for a in open_] + (self.buys() if buys else []))
+                self.prices = self.prices | {s: dict(price=p, at=now) for s, p in fresh.items()}
                 self.problem = ""
             except KiteError as e:
                 self.problem = "Log in to Kite again: price alerts are paused." if e.login_needed else f"Alerts paused. Kite: {e}"
@@ -108,10 +115,9 @@ class Watch:
             except Exception as e:  # yfinance raises many unrelated types
                 self.problem = f"Alerts paused: prices could not be fetched ({type(e).__name__})"
                 return
-            now = datetime.now(IST).strftime("%d %b, %H:%M")
             self.checked = now
             for a in open_:
-                p = self.prices.get(a["symbol"])
+                p = fresh.get(a["symbol"])
                 if p is None or not (p >= a["price"] if a["kind"] == "above" else p <= a["price"]):
                     continue
                 with self.store.db() as c:
@@ -121,10 +127,12 @@ class Watch:
 
     def run_forever(self):
         def loop():
+            n = 0
             while True:
-                if market_open() and (self.symbols() or any(not a["fired"] for a in self.alerts())):
+                if market_open():
                     try:
-                        self.check()
+                        self.check(buys=self.source() == "kite" or n % YAHOO_BUYS == 0)
+                        n += 1
                     except Exception:
                         log.exception("price check failed")
                 threading.Event().wait(EVERY)

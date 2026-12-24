@@ -17,6 +17,7 @@ from advisor.data import SOURCES
 from advisor.engine import Engine
 from advisor.kite import KiteError, ReadOnlyKite
 from advisor.store import Store
+from advisor.watch import market_open
 
 PORT = 8765
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
@@ -84,7 +85,7 @@ def create_app(folder=None, kite=None, ai=None):
         return jsonify(job=engine.job, source=c["source"], has_key=bool(c.get("api_key") and c.get("api_secret")),
                        api_key=c.get("api_key", ""), logged_in=bool(kite.access_token),
                        user=store.read_private("session").get("user_name", ""), model=c["model"],
-                       events=watch.events(), prices=watch.prices, checked=watch.checked, problem=watch.problem)
+                       events=watch.events(), prices=watch.prices, checked=watch.checked, problem=watch.problem, open=market_open())
 
     @app.post("/api/settings")
     def settings():
@@ -95,6 +96,8 @@ def create_app(folder=None, kite=None, ai=None):
         if key != c.get("api_key", ""):
             logout()
             c["api_secret"] = ""  # a secret belongs to one key
+        if b["source"] != c["source"]:
+            watch.prices, watch.checked = {}, ""
         c.update(source=b["source"], api_key=key)
         if b.get("model"):
             c["model"] = str(b["model"]).strip()[:80]

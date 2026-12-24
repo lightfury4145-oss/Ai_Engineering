@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import advisor.kite as kite_mod
-from advisor import ai, backtest as bt, fundamentals, methods as m, model, plan as pl, research
+from advisor import ai, backtest as bt, fundamentals, methods as m, model, plan as pl, research, watch
 from advisor.data import IST, KiteSource, clean, equities, last_session, synthetic
 from advisor.engine import advise
 from advisor.fundamentals import score_fundamentals
@@ -242,6 +242,22 @@ def test_alerts_fire_once(web):
     assert len(c.get("/api/status").get_json()["events"]) == 1
     c.post("/api/seen", json={}, headers=hd)
     assert c.get("/api/status").get_json()["events"] == []
+
+
+def test_buy_list_gets_live_prices(web, monkeypatch):
+    app, c, hd = web
+    app.engine.scan("demo")
+    c.post("/api/settings", json=dict(source="demo", api_key=""), headers=hd)
+    w, asked = app.engine.watch, []
+    monkeypatch.setattr(watch, "live_prices", lambda src, k, s, syms: asked.append(set(syms)) or {x: 12.5 for x in syms})
+    w.set("DEMO001", True)
+    w.check(buys=False)
+    assert asked[-1] == {"DEMO001"}
+    w.check()
+    assert w.buys() and asked[-1] == {"DEMO001", *w.buys()}
+    assert c.get("/api/status").get_json()["prices"][w.buys()[0]]["price"] == 12.5
+    c.post("/api/settings", json=dict(source="yahoo", api_key=""), headers=hd)
+    assert c.get("/api/status").get_json()["prices"] == {} and w.buys() == []   # never mix sources
 
 
 def test_advice_change_is_reported(web):
